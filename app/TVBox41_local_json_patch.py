@@ -127,15 +127,47 @@ UI = r'''
             preview.append("· ").append(name.substring(0, Math.min(80, name.length()))).append('\n');
         }
         preview.append("\n不覆盖、不切换当前站点。这里只检查格式，不连接资源站。");
-        TvDialogs.confirm(getActivity(), "导入本地 CMS 源", preview.toString(),
-                new TvDialogs.ConfirmListener() {
-                    @Override public void onConfirm() {
-                        if (!canShowCmsImport(generation)) return;
-                        int added = settings.importLocalCmsApis(candidates);
-                        refresh();
-                        toast("本次添加 " + added + " 个源，可从「选择视频源」切换");
-                    }
-                });
+        // V2: 限制预览区高度，按钮放在滚动区外，避免横屏时被裁切。
+        Activity activity = getActivity();
+        if (activity == null) return;
+        android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
+        int pad = Math.round(20 * metrics.density);
+        TextView body = new TextView(activity);
+        body.setText(preview.toString());
+        body.setTextSize(16);
+        body.setPadding(pad, 0, pad, pad / 2);
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setFocusable(true);
+        scroll.addView(body, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        android.widget.FrameLayout content = new android.widget.FrameLayout(activity);
+        int previewHeight = Math.max(1, Math.min(Math.round(132 * metrics.density),
+                metrics.heightPixels / 5));
+        content.addView(scroll, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, previewHeight));
+        AlertDialog dialog = new AlertDialog.Builder(activity, R.style.TvDialog)
+                .setTitle("导入本地 CMS 源")
+                .setView(content)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确认导入", (d, which) -> {
+                    if (!canShowCmsImport(generation)) return;
+                    int added = settings.importLocalCmsApis(candidates);
+                    refresh();
+                    toast("本次添加 " + added + " 个源，可从「选择视频源」切换");
+                }).create();
+        dialog.show();
+        // 默认焦点放在取消，避免误导入；右键切到确认。
+        View cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+        View confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (cancel != null && confirm != null) {
+            scroll.setId(View.generateViewId());
+            cancel.setNextFocusRightId(confirm.getId());
+            confirm.setNextFocusLeftId(cancel.getId());
+            cancel.setNextFocusUpId(scroll.getId());
+            confirm.setNextFocusUpId(scroll.getId());
+            scroll.setNextFocusDownId(cancel.getId());
+            cancel.requestFocus();
+        }
     }
 
 '''
@@ -182,9 +214,14 @@ def replace_one(text, before, after):
     return text.replace(before, after, 1)
 
 
+OLD_CONFIRM = '        TvDialogs.confirm(getActivity(), "导入本地 CMS 源", preview.toString(),\n                new TvDialogs.ConfirmListener() {\n                    @Override public void onConfirm() {\n                        if (!canShowCmsImport(generation)) return;\n                        int added = settings.importLocalCmsApis(candidates);\n                        refresh();\n                        toast("本次添加 " + added + " 个源，可从「选择视频源」切换");\n                    }\n                });'
+NEW_CONFIRM = '        // V2: 限制预览区高度，按钮放在滚动区外，避免横屏时被裁切。\n        Activity activity = getActivity();\n        if (activity == null) return;\n        android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();\n        int pad = Math.round(20 * metrics.density);\n        TextView body = new TextView(activity);\n        body.setText(preview.toString());\n        body.setTextSize(16);\n        body.setPadding(pad, 0, pad, pad / 2);\n        ScrollView scroll = new ScrollView(activity);\n        scroll.setFocusable(true);\n        scroll.addView(body, new ScrollView.LayoutParams(\n                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));\n        android.widget.FrameLayout content = new android.widget.FrameLayout(activity);\n        int previewHeight = Math.max(1, Math.min(Math.round(132 * metrics.density),\n                metrics.heightPixels / 5));\n        content.addView(scroll, new android.widget.FrameLayout.LayoutParams(\n                ViewGroup.LayoutParams.MATCH_PARENT, previewHeight));\n        AlertDialog dialog = new AlertDialog.Builder(activity, R.style.TvDialog)\n                .setTitle("导入本地 CMS 源")\n                .setView(content)\n                .setNegativeButton("取消", null)\n                .setPositiveButton("确认导入", (d, which) -> {\n                    if (!canShowCmsImport(generation)) return;\n                    int added = settings.importLocalCmsApis(candidates);\n                    refresh();\n                    toast("本次添加 " + added + " 个源，可从「选择视频源」切换");\n                }).create();\n        dialog.show();\n        // 默认焦点放在取消，避免误导入；右键切到确认。\n        View cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);\n        View confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);\n        if (cancel != null && confirm != null) {\n            scroll.setId(View.generateViewId());\n            cancel.setNextFocusRightId(confirm.getId());\n            confirm.setNextFocusLeftId(cancel.getId());\n            cancel.setNextFocusUpId(scroll.getId());\n            confirm.setNextFocusUpId(scroll.getId());\n            scroll.setNextFocusDownId(cancel.getId());\n            cancel.requestFocus();\n        }'
+
 def transform(fragment, repo):
     if MARK in fragment and MARK in repo:
-        return fragment, repo
+        if NEW_CONFIRM in fragment:
+            return fragment, repo
+        return replace_one(fragment, OLD_CONFIRM, NEW_CONFIRM), repo
     if MARK in fragment or MARK in repo:
         raise ValueError('检测到部分补丁，请先恢复原始文件')
     if 'void onActivityResult(' in fragment or ' = 4108;' in fragment:
@@ -214,9 +251,9 @@ def main():
         if not args.apply:
             print('两份源码的插入位置检查通过；加 --apply 才会写入。')
             return
-        backups = [p.with_name(p.name + '.local-json.bak') for p in paths]
+        backups = [p.with_name(p.name + '.local-json-v2.bak') for p in paths]
         if any(p.exists() for p in backups):
-            raise ValueError('备份已存在，为避免覆盖请先移开 .local-json.bak')
+            raise ValueError('备份已存在，为避免覆盖请先移开 .local-json-v2.bak')
         for p, backup in zip(paths, backups):
             backup.write_bytes(p.read_bytes())
         for p, text in zip(paths, updated):
