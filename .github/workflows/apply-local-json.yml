@@ -24,21 +24,19 @@ jobs:
           packages: ''
       - name: Install Android SDK packages
         run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0' 'build-tools;35.0.0' 'platform-tools'
-      - name: Apply local JSON source patch
+      - name: Apply source patches
         shell: bash
         run: |
-          # Apply the patch from the repository root; no commits are pushed.
-          patch=app/TVBox41_local_json_patch.py
-          if [[ ! -f "$patch" ]]; then
-            echo '::error::Missing app/TVBox41_local_json_patch.py. Check the exact file name and branch.'
-            exit 1
-          fi
-          python3 "$patch" .
-          python3 "$patch" . --apply
-          git diff --check
-          for file in app/src/main/java/com/tvbox/android44/{feature/settings/SettingsFragment.java,data/local/SettingsRepository.java}; do
-            grep -q 'LOCAL_CMS_JSON_IMPORT' "$file" || { echo "::error::Patch marker missing in $file"; exit 1; }
+          # 补丁1：本地 JSON 导入；补丁2：首页左右切换源。
+          for patch in app/TVBox41_local_json_patch.py app/TVBox41_home_source_patch.py; do
+            test -f "$patch" || { echo "::error::Missing $patch"; exit 1; }
+            python3 "$patch" .
+            python3 "$patch" . --apply
           done
+          git diff --check
+          grep -q 'LOCAL_CMS_JSON_IMPORT' app/src/main/java/com/tvbox/android44/feature/settings/SettingsFragment.java
+          grep -q 'LOCAL_CMS_JSON_IMPORT' app/src/main/java/com/tvbox/android44/data/local/SettingsRepository.java
+          grep -q 'HOME_SOURCE_SWITCH' app/src/main/java/com/tvbox/android44/feature/home/HomeFragment.java
       - name: Build signed debug APK
         run: >-
           bash gradlew :app:assembleDebug --no-daemon --max-workers=4 --console=plain
