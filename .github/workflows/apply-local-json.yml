@@ -1,4 +1,4 @@
-name: Apply TVBox local JSON patch
+name: Build TVBox Local JSON APK
 
 on:
   workflow_dispatch:
@@ -7,27 +7,52 @@ permissions:
   contents: read
 
 jobs:
-  patch:
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Apply source patch
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0' 'build-tools;35.0.0' 'platform-tools'
+      - name: Apply local JSON source patch
         shell: bash
         run: |
-          # From the repository root, even though the script is in app/.
-          python3 app/TVBox41_local_json_patch.py .
-          python3 app/TVBox41_local_json_patch.py . --apply
-          git diff --check
-          mkdir -p "$RUNNER_TEMP/tvbox-patch"
-          git diff -- app/src/main/java > "$RUNNER_TEMP/tvbox-patch/local-json.patch"
-          if [ ! -s "$RUNNER_TEMP/tvbox-patch/local-json.patch" ]; then
-            echo 'No source changes: check whether the patch was already applied.'
+          # Apply the patch from the repository root; no commits are pushed.
+          patch=app/TVBox41_local_json_patch.py
+          if [[ ! -f "$patch" ]]; then
+            echo '::error::Missing app/TVBox41_local_json_patch.py. Check the exact file name and branch.'
             exit 1
           fi
-      - uses: actions/upload-artifact@v4
+          python3 "$patch" .
+          python3 "$patch" . --apply
+          git diff --check
+          for file in app/src/main/java/com/tvbox/android44/{feature/settings/SettingsFragment.java,data/local/SettingsRepository.java}; do
+            grep -q 'LOCAL_CMS_JSON_IMPORT' "$file" || { echo "::error::Patch marker missing in $file"; exit 1; }
+          done
+      - name: Build signed debug APK
+        run: >-
+          bash gradlew :app:assembleDebug --no-daemon --max-workers=4 --console=plain
+          -PTVBOX_OTA_MANIFEST_URL= -PTVBOX_SOURCE_CATALOG_SYNC=false
+      - name: Verify and prepare APK
+        shell: bash
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --min-sdk-version 19 --verbose "$apk"
+          mkdir -p "$RUNNER_TEMP/tvbox-apk"
+          cp "$apk" "$RUNNER_TEMP/tvbox-apk/TVBox41_Local_JSON-debug.apk"
+          cd "$RUNNER_TEMP/tvbox-apk"
+          sha256sum TVBox41_Local_JSON-debug.apk > SHA256SUMS.txt
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
         with:
-          name: tvbox-local-json-patch
-          path: ${{ runner.temp }}/tvbox-patch/local-json.patch
+          name: TVBox41-Local-JSON-APK
+          path: ${{ runner.temp }}/tvbox-apk/
           if-no-files-found: error
