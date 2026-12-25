@@ -47,6 +47,8 @@ public class PlayerControllerView {
     private boolean dragging;
     private boolean playing;
     private boolean liveMode;
+    private final boolean showShortcutHints;
+    private Runnable visibilityChanged;
 
     private final Runnable hideRunnable = new Runnable() {
         @Override
@@ -58,8 +60,13 @@ public class PlayerControllerView {
     };
 
     public PlayerControllerView(View rootView, Listener listener) {
+        this(rootView, listener, true);
+    }
+
+    public PlayerControllerView(View rootView, Listener listener, boolean showShortcutHints) {
         this.root = rootView;
         this.listener = listener;
+        this.showShortcutHints = showShortcutHints;
         title = rootView.findViewById(R.id.player_title);
         sub = rootView.findViewById(R.id.player_sub);
         intro = rootView.findViewById(R.id.player_intro_status);
@@ -71,8 +78,10 @@ public class PlayerControllerView {
         TextView prev = rootView.findViewById(R.id.player_prev);
         TextView next = rootView.findViewById(R.id.player_next);
         settings = rootView.findViewById(R.id.player_settings);
-        TvUi.shortcut(prev, prev.getText(), "1");
-        TvUi.shortcut(next, next.getText(), "3");
+        if (showShortcutHints) {
+            TvUi.shortcut(prev, prev.getText(), "1");
+            TvUi.shortcut(next, next.getText(), "3");
+        }
         TvUi.leadingIcon((TextView) settings, R.drawable.tv_ic_settings);
         setPlayIntent(false);
         setSpeedLabel(1.0f);
@@ -154,7 +163,11 @@ public class PlayerControllerView {
             speed.setText("直播");
         } else {
             String label = String.format(java.util.Locale.US, "%.2fx", speedValue);
-            TvUi.shortcut(speed, label, speed.getResources().getText(R.string.player_menu_shortcut));
+            if (showShortcutHints) {
+                TvUi.shortcut(speed, label, speed.getResources().getText(R.string.player_menu_shortcut));
+            } else {
+                speed.setText(label);
+            }
         }
     }
 
@@ -198,12 +211,18 @@ public class PlayerControllerView {
         shown = true;
         root.setVisibility(View.VISIBLE);
         scheduleHide();
+        if (visibilityChanged != null) visibilityChanged.run();
     }
 
     public void hide() {
         shown = false;
         root.setVisibility(View.GONE);
         main.removeCallbacks(hideRunnable);
+        if (visibilityChanged != null) visibilityChanged.run();
+    }
+
+    public void setOnVisibilityChanged(Runnable listener) {
+        visibilityChanged = listener;
     }
 
     public boolean isShown() {

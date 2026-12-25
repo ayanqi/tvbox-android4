@@ -1,21 +1,29 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
     android:padding="16dp">
 
-    <TextView
-        android:id="@+id/dialog_message"
+    <ScrollView
+        android:id="@+id/dialog_message_scroll"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:textColor="@color/text_primary"
-        android:textSize="16sp"
-        android:paddingBottom="16dp" />
+        android:layout_weight="1"
+        android:nextFocusDown="@+id/dialog_cancel">
+
+        <TextView
+            android:id="@+id/dialog_message"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp" />
+    </ScrollView>
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
         android:gravity="end"
         android:orientation="horizontal">
 
@@ -25,6 +33,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginRight="16dp"
+            android:nextFocusUp="@id/dialog_message_scroll"
             android:text="@string/cancel" />
 
         <TextView
@@ -32,6 +41,7 @@
             style="@style/Widget.Tv.NavButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:nextFocusUp="@id/dialog_message_scroll"
             android:text="@string/confirm" />
     </LinearLayout>
 </LinearLayout>

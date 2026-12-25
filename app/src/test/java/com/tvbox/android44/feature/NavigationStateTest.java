@@ -5,6 +5,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.EditText;
+import androidx.recyclerview.widget.ConcatAdapter;
 import androidx.recyclerview.widget.RecyclerView;
 import com.tvbox.android44.R;
 import com.tvbox.android44.app.TvBoxApp;
@@ -139,22 +140,22 @@ public class NavigationStateTest {
         }, "primary", "empty", "working");
 
         RecyclerView grid = controller.get().findViewById(R.id.home_grid);
-        RecyclerView tabs = controller.get().findViewById(R.id.home_tabs);
+        RecyclerView tabs = homeHeader().findViewById(R.id.home_tabs);
         ChipAdapter chips = (ChipAdapter) tabs.getAdapter();
-        await(() -> grid.getAdapter().getItemCount() == 1 && chips.indexOf("7") >= 0);
+        await(() -> homePosters(grid).getItemCount() == 1 && chips.indexOf("7") >= 0);
         assertEquals(Arrays.asList("/primary/", "/empty/", "/working/"), new ArrayList<>(pages));
         assertTrue(categories.contains("/working/"));
         assertEquals(-1, chips.indexOf("9"));
-        Movie shown = (Movie) ((PosterGridAdapter) grid.getAdapter()).entries().get(0).payload;
+        Movie shown = (Movie) homePosters(grid).entries().get(0).payload;
         assertEquals("working", shown.apiLineId);
         assertEquals("primary", TvBoxApp.get().settings().currentApi().id);
-        android.widget.TextView status = controller.get().findViewById(R.id.home_status);
+        android.widget.TextView status = homeHeader().findViewById(R.id.home_status);
         assertTrue(status.getText().toString().contains("working"));
         assertFalse(status.isFocusable());
     }
 
     private void clickHomeTab(String id) throws Exception {
-        RecyclerView tabs = controller.get().findViewById(R.id.home_tabs);
+        RecyclerView tabs = homeHeader().findViewById(R.id.home_tabs);
         ChipAdapter chips = (ChipAdapter) tabs.getAdapter();
         await(() -> chips.indexOf(id) >= 0);
         tabs.measure(View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY),
@@ -174,8 +175,8 @@ public class NavigationStateTest {
             }
         }, "primary", "working");
         RecyclerView grid = controller.get().findViewById(R.id.home_grid);
-        await(() -> grid.getAdapter().getItemCount() == 1);
-        Movie shown = (Movie) ((PosterGridAdapter) grid.getAdapter()).entries().get(0).payload;
+        await(() -> homePosters(grid).getItemCount() == 1);
+        Movie shown = (Movie) homePosters(grid).entries().get(0).payload;
         assertEquals("working", shown.apiLineId);
         assertEquals("primary", TvBoxApp.get().settings().currentApi().id);
         assertEquals(Arrays.asList("/primary/", "/working/"), new ArrayList<>(pages));
@@ -208,7 +209,7 @@ public class NavigationStateTest {
 
         clickHomeTab("douban-hot");
         RecyclerView grid = controller.get().findViewById(R.id.home_grid);
-        PosterGridAdapter posters = (PosterGridAdapter) grid.getAdapter();
+        PosterGridAdapter posters = homePosters(grid);
         await(() -> posters.indexOfKey("douban-hot|a") == 0);
         grid.measure(View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(700, View.MeasureSpec.EXACTLY));
@@ -218,7 +219,7 @@ public class NavigationStateTest {
         assertTrue(posters.entries().get(0).subtitle.contains("8.5"));
         assertTrue(lookups.isEmpty());
 
-        View card = grid.findViewHolderForAdapterPosition(0).itemView;
+        View card = grid.findViewHolderForAdapterPosition(1).itemView;
         assertTrue(card.requestFocus());
         assertTrue(card.performClick());
         org.robolectric.shadows.ShadowActivity activity = Shadows.shadowOf(controller.get());
@@ -240,13 +241,34 @@ public class NavigationStateTest {
             }
         });
         clickHomeTab("douban-hot");
-        android.widget.TextView status = controller.get().findViewById(R.id.home_status);
-        PosterGridAdapter posters = (PosterGridAdapter) ((RecyclerView) controller.get().findViewById(R.id.home_grid)).getAdapter();
+        android.widget.TextView status = homeHeader().findViewById(R.id.home_status);
+        PosterGridAdapter posters = homePosters(controller.get().findViewById(R.id.home_grid));
         await(() -> posters.getItemCount() == 1 && status.getText().toString().contains("热播暂不可用"));
         assertTrue(posters.entries().get(0).payload instanceof Movie);
-        ChipAdapter chips = (ChipAdapter) ((RecyclerView) controller.get().findViewById(R.id.home_tabs)).getAdapter();
+        ChipAdapter chips = (ChipAdapter) ((RecyclerView) homeHeader().findViewById(R.id.home_tabs)).getAdapter();
         assertTrue(chips.chips().get(chips.indexOf("all")).selected);
         assertEquals("primary", TvBoxApp.get().settings().currentApi().id);
+    }
+
+    @Test public void disablingDoubanWhileItIsSelectedReturnsToAllAndHidesTheTab() throws Exception {
+        ((LocalApplication) TvBoxApp.get()).configureHotFeed(new DoubanClient() {
+            @Override public DoubanHotResponseDto recentHot(String category, int start, int limit, CancelScope scope) {
+                return new com.google.gson.Gson().fromJson(
+                        "{\"items\":[{\"id\":\"x\",\"title\":\"Hot fixture\"}]}", DoubanHotResponseDto.class);
+            }
+        });
+        clickHomeTab("douban-hot");
+        MainActivity activity = controller.get();
+        activity.selectTab(MainActivity.Tab.SETTINGS, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        assertTrue(activity.findViewById(R.id.settings_douban_hot).performClick());
+        activity.selectTab(MainActivity.Tab.HOME, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        RecyclerView tabs = homeHeader().findViewById(R.id.home_tabs);
+        ChipAdapter chips = (ChipAdapter) tabs.getAdapter();
+        assertEquals(-1, chips.indexOf("douban-hot"));
+        assertTrue(chips.chips().get(chips.indexOf("all")).selected);
+        assertEquals(View.GONE, homeHeader().findViewById(R.id.home_filters).getVisibility());
     }
 
     @Test public void homeExhaustsBackupsOnceAndRetryPrefersTheDefaultAgain() throws Exception {
@@ -269,16 +291,16 @@ public class NavigationStateTest {
         primaryRecovered.set(true);
         retry.performClick();
         RecyclerView grid = controller.get().findViewById(R.id.home_grid);
-        await(() -> grid.getAdapter().getItemCount() == 1);
+        await(() -> homePosters(grid).getItemCount() == 1);
         assertEquals(Arrays.asList("/primary/", "/backup/", "/primary/"), new ArrayList<>(pages));
-        Movie shown = (Movie) ((PosterGridAdapter) grid.getAdapter()).entries().get(0).payload;
+        Movie shown = (Movie) homePosters(grid).entries().get(0).payload;
         assertEquals("primary", shown.apiLineId);
     }
 
     @Test public void homeContinuesUnfinishedHistoryUsingTheOriginalSourceAndProgress() throws Exception {
         MainActivity activity = controller.get();
-        View section = activity.findViewById(R.id.home_continue_section);
-        RecyclerView row = activity.findViewById(R.id.home_continue_grid);
+        View section = homeHeader().findViewById(R.id.home_continue_section);
+        RecyclerView row = homeHeader().findViewById(R.id.home_continue_grid);
         assertEquals(View.GONE, section.getVisibility());
         List<WatchHistoryItem> items = new ArrayList<>();
         items.add(historyItem("finished", 99000));
@@ -299,7 +321,6 @@ public class NavigationStateTest {
         android.widget.ProgressBar progress = card.findViewById(R.id.poster_progress);
         assertEquals(30, progress.getProgress());
         assertTrue(card.requestFocus());
-        assertEquals(R.id.nav_history, card.getNextFocusUpId());
         card.performClick();
         org.robolectric.shadows.ShadowActivity.IntentForResult started =
                 Shadows.shadowOf(activity).getNextStartedActivityForResult();
@@ -311,81 +332,123 @@ public class NavigationStateTest {
     }
 
     @Test @Config(sdk = {16, 19, 28}, qualifiers = "w960dp-h540dp-land")
-    public void browsingHomeCollapsesTheHeaderAndRestoresItAtTheTop() throws Exception {
+    public void browsingHomeScrollsHeaderContinueAndLatestAsOnePage() throws Exception {
         startScrollableHome();
         MainActivity activity = controller.get();
-        View header = activity.findViewById(R.id.home_browse_header);
-        View navigation = activity.findViewById(R.id.nav_bar);
-        View latest = activity.findViewById(R.id.home_section_title);
-        View resume = activity.findViewById(R.id.home_continue_section);
-        RecyclerView list = activity.findViewById(R.id.home_grid);
-        int originalHeight = list.getHeight();
-
-        list.scrollBy(0, 240);
-        await(() -> header.getVisibility() == View.GONE && navigation.getVisibility() == View.GONE);
-        layoutHomeViewport(activity);
-        assertFalse(resume.isShown());
-        assertTrue(latest.isShown());
-        assertTrue(list.getHeight() > originalHeight);
-        assertEquals(36, list.getAdapter().getItemCount());
-
-        list.scrollBy(0, -2000);
-        await(() -> header.getVisibility() == View.VISIBLE && navigation.getVisibility() == View.VISIBLE);
-        assertTrue(resume.isShown());
-        layoutHomeViewport(activity);
-
-        list.scrollBy(0, 180);
-        await(() -> navigation.getVisibility() == View.GONE);
+        View header = homeHeader();
+        View navigation = header.findViewById(R.id.nav_bar);
+        View resume = header.findViewById(R.id.home_continue_section);
+        RecyclerView page = activity.findViewById(R.id.home_grid);
+        assertTrue(header.isShown());
+        assertTrue(navigation.isShown());
+        assertTrue(page.canScrollVertically(1));
+        int top = header.getTop();
+        page.scrollBy(0, 30);
+        assertEquals(top - 30, header.getTop());
+        assertEquals(View.VISIBLE, navigation.getVisibility());
+        assertEquals(View.VISIBLE, resume.getVisibility());
+        page.scrollBy(0, 500);
         activity.selectTab(MainActivity.Tab.SEARCH, true);
         activity.getSupportFragmentManager().executePendingTransactions();
-        assertEquals(View.VISIBLE, navigation.getVisibility());
+        assertSame(navigation, activity.findViewById(R.id.nav_bar));
         activity.selectTab(MainActivity.Tab.HOME, true);
         activity.getSupportFragmentManager().executePendingTransactions();
-        assertEquals(View.GONE, navigation.getVisibility());
-
-        list.scrollToPosition(0);
-        layoutHomeViewport(activity);
-        assertTrue(list.findViewHolderForAdapterPosition(0).itemView.requestFocus());
-        direction(KeyEvent.KEYCODE_DPAD_UP, R.id.nav_history);
-        assertEquals(View.VISIBLE, header.getVisibility());
-        assertTrue(resume.isShown());
+        assertSame(navigation, header.findViewById(R.id.nav_bar));
     }
 
     @Test @Config(sdk = {16, 19, 28}, qualifiers = "w960dp-h540dp-land")
-    public void homeKeepsItsViewportUntilTheReturnGestureFinishes() throws Exception {
+    public void partiallyVisibleFirstRowKeepsThePageScrollable() throws Exception {
         startScrollableHome();
         MainActivity activity = controller.get();
-        RecyclerView list = activity.findViewById(R.id.home_grid);
-        View header = activity.findViewById(R.id.home_browse_header);
-        View navigation = activity.findViewById(R.id.nav_bar);
-
-        list.scrollBy(0, 180);
-        await(() -> header.getVisibility() == View.GONE);
-        layoutHomeViewport(activity);
-        int collapsedTop = list.getTop();
-
-        long start = android.os.SystemClock.uptimeMillis();
-        sendHomeTouch(list, start, start, MotionEvent.ACTION_DOWN, 60);
-        sendHomeTouch(list, start, start + 100, MotionEvent.ACTION_MOVE, 130);
-        assertEquals(RecyclerView.SCROLL_STATE_DRAGGING, list.getScrollState());
-        list.scrollBy(0, -2000);
-        assertFalse(list.canScrollVertically(-1));
-        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
-        layoutHomeViewport(activity);
-        assertEquals(View.GONE, header.getVisibility());
-        assertEquals(collapsedTop, list.getTop());
-
-        sendHomeTouch(list, start, start + 300, MotionEvent.ACTION_UP, 130);
-        await(() -> header.getVisibility() == View.VISIBLE && navigation.getVisibility() == View.VISIBLE);
-        layoutHomeViewport(activity);
-        assertFalse(list.canScrollVertically(-1));
-        assertTrue(activity.findViewById(R.id.home_continue_section).isShown());
+        View header = homeHeader();
+        View navigation = header.findViewById(R.id.nav_bar);
+        RecyclerView grid = activity.findViewById(R.id.home_grid);
+        layoutHomeViewport(activity, 960, header.getHeight() + 45);
+        View first = grid.findViewHolderForAdapterPosition(1).itemView;
+        assertTrue(first.getBottom() > grid.getHeight());
+        assertTrue(first.requestFocus());
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500));
+        assertTrue(grid.canScrollVertically(1));
+        assertTrue(first.hasFocus());
+        assertEquals(View.VISIBLE, navigation.getVisibility());
+        grid.scrollBy(0, 600);
+        assertTrue(grid.getChildCount() < grid.getAdapter().getItemCount());
     }
 
-    private static void sendHomeTouch(RecyclerView list, long start, long time, int action, float y) {
+    @Test @Config(sdk = {16, 19, 28}, qualifiers = "w960dp-h540dp-land")
+    public void homeReturnsToTopWithoutRestoringHiddenNavigation() throws Exception {
+        startScrollableHome();
+        MainActivity activity = controller.get();
+        RecyclerView page = activity.findViewById(R.id.home_grid);
+        View header = homeHeader();
+        View navigation = header.findViewById(R.id.nav_bar);
+        page.scrollBy(0, 360);
+        assertTrue(page.canScrollVertically(-1));
+        page.scrollBy(0, -2000);
+        assertFalse(page.canScrollVertically(-1));
+        assertTrue(header.isShown());
+        assertTrue(navigation.isShown());
+        assertTrue(header.findViewById(R.id.home_continue_section).isShown());
+    }
+
+    @Test @Config(sdk = {16, 28}, qualifiers = "w560dp-h250dp-land")
+    public void phoneHomeWithContinueWatchingCanReachLatestMovies() throws Exception {
+        startScrollableHome();
+        MainActivity activity = controller.get();
+        RecyclerView page = activity.findViewById(R.id.home_grid);
+        View continueSection = homeHeader().findViewById(R.id.home_continue_section);
+        View latest = homeHeader().findViewById(R.id.home_section_title);
+        layoutHomeViewport(activity, 560, 220);
+        assertTrue(continueSection.isShown());
+        assertTrue(page.canScrollVertically(1));
+        RecyclerView history = homeHeader().findViewById(R.id.home_continue_grid);
+        View current = history.findViewHolderForAdapterPosition(0).itemView;
+        assertTrue(current.requestFocus());
+        activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
+        activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_DOWN));
+        layoutHomeViewport(activity, 560, 220);
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500));
+        View focused = page.findFocus();
+        assertNotNull(focused);
+        assertEquals(1, page.getChildAdapterPosition(page.findContainingItemView(focused)));
+        View first = page.findViewHolderForAdapterPosition(1).itemView;
+        assertTrue(first.getTop() < page.getHeight());
+        assertTrue(first.getBottom() > 0);
+        assertTrue(first.requestFocus());
+        activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP));
+        activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_UP));
+        layoutHomeViewport(activity, 560, 220);
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500));
+        assertTrue(history.hasFocus());
+        page.scrollBy(0, -homeHeader().getHeight() * 2);
+        assertFalse(page.canScrollVertically(-1));
+        assertTrue(continueSection.isShown());
+        assertEquals(View.VISIBLE, latest.getVisibility());
+    }
+
+    @Test @Config(sdk = {16, 28}, qualifiers = "w560dp-h250dp-land")
+    public void verticalSwipeOnHomeHeaderMovesTheWholePage() throws Exception {
+        startScrollableHome();
+        MainActivity activity = controller.get();
+        RecyclerView page = activity.findViewById(R.id.home_grid);
+        layoutHomeViewport(activity, 560, 220);
+        page.scrollToPosition(0);
+        layoutHomeViewport(activity, 560, 220);
+        View header = homeHeader();
+        int originalTop = header.getTop();
+        long start = android.os.SystemClock.uptimeMillis();
+        sendHomeTouch(page, start, start, MotionEvent.ACTION_DOWN, 190);
+        sendHomeTouch(page, start, start + 100, MotionEvent.ACTION_MOVE, 135);
+        sendHomeTouch(page, start, start + 200, MotionEvent.ACTION_MOVE, 30);
+        sendHomeTouch(page, start, start + 400, MotionEvent.ACTION_UP, 30);
+        assertTrue(header.getTop() < originalTop);
+        assertTrue(page.canScrollVertically(-1));
+    }
+
+    private static void sendHomeTouch(RecyclerView page, long start, long time, int action, float y) {
         MotionEvent event = MotionEvent.obtain(start, time, action, 100, y, 0);
         try {
-            list.onTouchEvent(event);
+            page.dispatchTouchEvent(event);
         } finally {
             event.recycle();
         }
@@ -422,22 +485,35 @@ public class NavigationStateTest {
             }
         }, "primary");
         MainActivity activity = controller.get();
-        View resume = activity.findViewById(R.id.home_continue_section);
+        View resume = homeHeader().findViewById(R.id.home_continue_section);
         RecyclerView list = activity.findViewById(R.id.home_grid);
         HomeFragment home = (HomeFragment) activity.getSupportFragmentManager().findFragmentByTag("HOME");
         ((LocalApplication) RuntimeEnvironment.getApplication()).historyItems =
                 Collections.singletonList(historyItem("resume", 30000));
         home.onHistoryChanged();
-        await(() -> list.getAdapter().getItemCount() == 36 && resume.getVisibility() == View.VISIBLE);
+        await(() -> homePosters(list).getItemCount() == 36 && resume.getVisibility() == View.VISIBLE);
         layoutHomeViewport(activity);
-        assertTrue(list.findViewHolderForAdapterPosition(0).itemView.requestFocus());
+        assertTrue(homeHeader().findViewById(R.id.nav_history).requestFocus());
     }
 
     private static void layoutHomeViewport(MainActivity activity) {
+        layoutHomeViewport(activity, 960, 540);
+    }
+
+    private static void layoutHomeViewport(MainActivity activity, int width, int height) {
         View decor = activity.getWindow().getDecorView();
-        decor.measure(View.MeasureSpec.makeMeasureSpec(960, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(540, View.MeasureSpec.EXACTLY));
-        decor.layout(0, 0, 960, 540);
+        decor.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        decor.layout(0, 0, width, height);
+    }
+
+    private View homeHeader() {
+        HomeFragment home = (HomeFragment) controller.get().getSupportFragmentManager().findFragmentByTag("HOME");
+        return org.robolectric.util.ReflectionHelpers.getField(home, "browseHeader");
+    }
+
+    private static PosterGridAdapter homePosters(RecyclerView grid) {
+        return (PosterGridAdapter) ((ConcatAdapter) grid.getAdapter()).getAdapters().get(1);
     }
 
     private static WatchHistoryItem historyItem(String id, long position) {
@@ -531,18 +607,18 @@ public class NavigationStateTest {
     }
     @Test public void bookmarkTracksStableCardAfterMetadataChangesAndReordering() throws Exception {
         RecyclerView grid = controller.get().findViewById(R.id.home_grid);
-        await(() -> grid.getAdapter().getItemCount() == 2);
+        await(() -> homePosters(grid).getItemCount() == 2);
         grid.setItemAnimator(null);
         grid.measure(android.view.View.MeasureSpec.makeMeasureSpec(1200, 1073741824),
                 android.view.View.MeasureSpec.makeMeasureSpec(800, 1073741824));
         grid.layout(0, 0, 1200, 800);
-        android.view.View card = grid.findViewHolderForAdapterPosition(1).itemView;
+        android.view.View card = grid.findViewHolderForAdapterPosition(2).itemView;
         assertTrue("API 19 cards must be explicitly keyboard-focusable", card.isFocusable());
         assertTrue(card.requestFocus());
         Bundle bookmark = PageFocusState.capture(controller.get().findViewById(R.id.content));
         assertEquals(R.id.home_grid, bookmark.getInt("list"));
-        assertEquals(1, bookmark.getInt("position"));
-        PosterGridAdapter adapter = (PosterGridAdapter) grid.getAdapter();
+        assertEquals(2, bookmark.getInt("position"));
+        PosterGridAdapter adapter = homePosters(grid);
         List<PosterEntry> entries = new ArrayList<>(adapter.entries());
         PosterEntry selected = entries.get(1);
         entries.set(1, new PosterEntry(selected.key, "更新的主源元数据", "", "", selected.payload));
@@ -555,7 +631,7 @@ public class NavigationStateTest {
         grid.layout(0, 0, 1200, 800);
         assertTrue(PageFocusState.restore(controller.get().findViewById(R.id.content), bookmark));
         await(() -> grid.findFocus() != null && grid.findContainingItemView(grid.findFocus()) != null
-                && grid.getChildAdapterPosition(grid.findContainingItemView(grid.findFocus())) == 0);
+                && grid.getChildAdapterPosition(grid.findContainingItemView(grid.findFocus())) == 1);
     }
     @Test @Config(sdk = {16, 28}, qualifiers = "w500dp-h360dp-land")
     public void liveShortcutsAndButtonsOpenTheMatchingActivities() {
@@ -590,7 +666,7 @@ public class NavigationStateTest {
         clickHomeTab("1");
         Bundle saved = new Bundle(); controller.saveInstanceState(saved).pause().stop().destroy();
         controller = Robolectric.buildActivity(MainActivity.class).create(saved).start().resume().visible();
-        RecyclerView restored = controller.get().findViewById(R.id.home_tabs);
+        RecyclerView restored = homeHeader().findViewById(R.id.home_tabs);
         await(() -> ((ChipAdapter) restored.getAdapter()).indexOf("1") >= 0);
         ChipAdapter chips = (ChipAdapter) restored.getAdapter();
         assertTrue(chips.chips().get(chips.indexOf("1")).selected);
@@ -664,15 +740,21 @@ public class NavigationStateTest {
         direction(KeyEvent.KEYCODE_DPAD_UP, R.id.nav_settings);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_back_home);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_font);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_shortcut_hints);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_auto_line);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_intro_skip);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_vod_wait);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_vod_ad_skip);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_decoder_mode);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_playback_clock);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_playback_progress);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_cache_manager);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_stats);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_stats_clear);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api_manage);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api_qr);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_douban_hot);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_ai_provider);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_ai_key);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_ai_qr);
@@ -694,7 +776,7 @@ public class NavigationStateTest {
         android.widget.LinearLayout columns = activity.findViewById(R.id.settings_columns);
         assertEquals(android.widget.LinearLayout.HORIZONTAL, columns.getOrientation());
         columns.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(540, View.MeasureSpec.AT_MOST));
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         columns.layout(0, 0, 900, columns.getMeasuredHeight());
         assertTrue(activity.findViewById(R.id.settings_font).requestFocus());
         direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_api);

@@ -5,6 +5,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
+import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -19,6 +20,7 @@ import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.google.android.exoplayer2.ExoPlayer;
 import com.google.android.exoplayer2.MediaItem;
 import com.google.android.exoplayer2.PlaybackException;
 import com.google.android.exoplayer2.Player;
@@ -33,6 +35,7 @@ import com.tvbox.android44.common.AppConstants;
 import com.tvbox.android44.common.BaseActivity;
 import com.tvbox.android44.common.StateLayout;
 import com.tvbox.android44.common.TvDialogs;
+import com.tvbox.android44.data.local.LiveLinePreferences;
 import com.tvbox.android44.data.local.SettingsRepository;
 import com.tvbox.android44.data.remote.HttpClients;
 import com.tvbox.android44.domain.model.LiveChannel;
@@ -58,8 +61,13 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
     private static final int MSG_HIDE_HINT = 1;
     private static final int MSG_POSITION_POLL = 2;
     private static final int MSG_COMMIT_DIGITS = 3;
+    private static final long STABLE_LINE_MS = 10_000L;
 
-    private SimpleExoPlayer player;
+    private ExoPlayer player;
+    private LiveLinePreferences linePreferences;
+    private long stablePlaybackSince = -1;
+    private long lastPlaybackPosition = -1;
+    private boolean savedCurrentLine;
     private ProgressBar buffering;
     private TextView hint;
     private TextView digitView;
@@ -72,6 +80,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
     private StateLayout channelState;
     private int channelRequest;
     private String loadingSource;
+    private String channelSource;
     private List<LiveChannelGroup> groups;
     private int shownGroup = -1;
     private int channelPosition;
@@ -98,7 +107,9 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
                     break;
                 case MSG_POSITION_POLL:
                     pollPosition();
-                    sendEmptyMessageDelayed(MSG_POSITION_POLL, 1000);
+                    if (started && player != null && !hasMessages(MSG_POSITION_POLL)) {
+                        sendEmptyMessageDelayed(MSG_POSITION_POLL, 1000);
+                    }
                     break;
                 case MSG_COMMIT_DIGITS:
                     commitDigits();
@@ -113,6 +124,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_live_tv);
+        linePreferences = new LiveLinePreferences(this);
         buffering = findViewById(R.id.live_buffering);
         hint = findViewById(R.id.live_hint);
         digitView = findViewById(R.id.live_digit);
@@ -141,12 +153,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
         channelList.setAdapter(adapter);
         channelList.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> applyChannelFocus());
 
-        judger = new BufferJudger(BufferJudger.Mode.LIVE, new BufferJudger.Clock() {
-            @Override
-            public long now() {
-                return android.os.SystemClock.elapsedRealtime();
-            }
-        });
+        judger = new BufferJudger(BufferJudger.Mode.LIVE, SystemClock::elapsedRealtime);
 
         findViewById(R.id.live_video_touch).setOnClickListener(view -> toggleChannelList(!channelPanel.isShown()));
         findViewById(R.id.live_retry_play).setOnClickListener(view -> retryChannel());
@@ -174,7 +181,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
             if (request != channelRequest || isFinishing() || isActivityDestroyed()) return;
             loadingSource = null;
             if (result.isSuccess() && result.data() != null && !result.data().isEmpty()) {
-                setChannels(result.data());
+                setChannels(source, result.data());
             } else if (flatChannels.isEmpty()) {
                 channelState.showError(getString(R.string.live_channels_error), () -> loadChannels(true));
             } else {
@@ -189,7 +196,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
         if (!channelPanel.isShown()) showHint(getString(message));
     }
 
-    private void setChannels(List<LiveChannelGroup> data) {
+    private void setChannels(String source, List<LiveChannelGroup> data) {
         List<LiveChannel> channels = new ArrayList<>();
         for (LiveChannelGroup group : data) channels.addAll(group.channels);
         if (channels.isEmpty()) {
@@ -200,6 +207,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
             }
             return;
         }
+        channelSource = source;
         groups = data;
         flatChannels.clear();
         flatChannels.addAll(channels);
@@ -217,7 +225,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
                 break;
             }
         }
-        playChannel(selected, 0, false);
+        manualSwitchChannel(selected);
         buildGroupRows();
         if (channelPanel.isShown()) showCurrentGroup();
         else focusPlayback();
@@ -344,13 +352,13 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
 
     private void retryChannel() {
         if (channelIndex < 0) return;
-        playChannel(channelIndex, lineIndex, true);
+        playChannel(channelIndex, true);
         focusPlayback();
     }
 
     // ===== 播放控制 =====
 
-    private void playChannel(int channelIdx, int lineIdx, boolean keepLineIndex) {
+    private void playChannel(int channelIdx, boolean retryCurrentLine) {
         if (channelIdx < 0 || channelIdx >= flatChannels.size()) {
             return;
         }
@@ -360,13 +368,10 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
             showHint("频道无可用线路");
             return;
         }
-        if (!keepLineIndex) {
-            this.lineIndex = 0;
-        } else {
-            this.lineIndex = Math.min(Math.max(lineIdx, 0), channel.lines.size() - 1);
+        if (!retryCurrentLine) {
+            lineIndex = linePreferences.preferredIndex(channelSource, channel);
         }
         failedLinesThisSession.clear();
-        judger.reset();
         playCurrentLine();
         rememberChannel(channel);
     }
@@ -376,7 +381,9 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
         LiveChannelLine line = channel.lines.get(lineIndex);
         playbackError.setVisibility(View.GONE);
         releasePlayer();
-        player = new SimpleExoPlayer.Builder(this).build();
+        judger.reset();
+        savedCurrentLine = false;
+        player = createPlayer();
         player.addListener(this);
         ((com.google.android.exoplayer2.ui.PlayerView) findViewById(R.id.live_player_view))
                 .setPlayer(player);
@@ -397,8 +404,13 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
         showHint(channel.number + " " + channel.name + " · 线路"
                 + (lineIndex + 1) + "/" + channel.lines.size()
                 + (channel.lines.size() > 1 ? "（上/下键换线）" : ""));
-        handler.removeMessages(MSG_POSITION_POLL);
-        handler.sendEmptyMessage(MSG_POSITION_POLL);
+        if (started) handler.sendEmptyMessage(MSG_POSITION_POLL);
+    }
+
+    protected ExoPlayer createPlayer() {
+        return new SimpleExoPlayer.Builder(this,
+                com.tvbox.android44.feature.player.VideoDecoderPreference.fromStorage(
+                        TvBoxApp.get().settings().videoDecoderPreference()).renderers(this)).build();
     }
 
     private void rememberChannel(LiveChannel channel) {
@@ -412,7 +424,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
 
     /** 手动切台：重置当前频道的自动恢复计数。 */
     private void manualSwitchChannel(int idx) {
-        playChannel(idx, 0, false);
+        playChannel(idx, false);
     }
 
     private void switchChannel(int delta) {
@@ -432,7 +444,6 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
         }
         int next = (lineIndex + delta + channel.lines.size()) % channel.lines.size();
         lineIndex = next;
-        judger.reset();
         playCurrentLine();
     }
 
@@ -499,6 +510,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
         } else if (state == Player.STATE_ENDED) {
             // 直播流结束：尝试下一条线路
             recoverToNextLine("直播流结束");
+            return;
         }
         BufferJudger.Verdict v = judger.onBufferingChanged(state == Player.STATE_BUFFERING);
         if (v != BufferJudger.Verdict.NONE) {
@@ -508,17 +520,47 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
 
     @Override
     public void onPlayerError(PlaybackException error) {
-        recoverToNextLine("播放错误");
+        if (player != null) recoverToNextLine("播放错误");
+    }
+
+    @Override
+    public void onIsPlayingChanged(boolean isPlaying) {
+        if (!isPlaying) resetStablePlayback();
     }
 
     private void pollPosition() {
-        if (player == null) {
+        if (!started || player == null) return;
+        boolean isBuffering = player.getPlaybackState() == Player.STATE_BUFFERING;
+        long position = player.getCurrentPosition();
+        BufferJudger.Verdict verdict = isBuffering
+                ? judger.onBufferingChanged(true) : judger.onPositionPoll(position);
+        if (verdict != BufferJudger.Verdict.NONE) {
+            recoverToNextLine(lineLabel(verdict));
             return;
         }
-        BufferJudger.Verdict v = judger.onPositionPoll(player.getCurrentPosition());
-        if (v == BufferJudger.Verdict.NO_PROGRESS) {
-            recoverToNextLine("画面停滞");
+        rememberStablePlayback(position);
+    }
+
+    private void rememberStablePlayback(long position) {
+        if (savedCurrentLine) return;
+        if (!player.isPlaying() || position < 0) {
+            resetStablePlayback();
+            return;
         }
+        long now = SystemClock.elapsedRealtime();
+        if (stablePlaybackSince < 0 || position <= lastPlaybackPosition) {
+            stablePlaybackSince = now;
+        }
+        lastPlaybackPosition = position;
+        if (now - stablePlaybackSince < STABLE_LINE_MS) return;
+        LiveChannel channel = flatChannels.get(channelIndex);
+        linePreferences.recordStableLine(channelSource, channel, channel.lines.get(lineIndex).url);
+        savedCurrentLine = true;
+    }
+
+    private void resetStablePlayback() {
+        stablePlaybackSince = -1;
+        lastPlaybackPosition = -1;
     }
 
     private static String lineLabel(BufferJudger.Verdict v) {
@@ -529,6 +571,8 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
                 return "频繁缓冲";
             case CUMULATIVE:
                 return "累计缓冲";
+            case NO_PROGRESS:
+                return "画面停滞";
             default:
                 return "播放停滞";
         }
@@ -561,7 +605,6 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
         }
         recovering = true;
         lineIndex = next;
-        judger.reset();
         showHint(reason + "，自动切换线路" + (lineIndex + 1));
         playCurrentLine();
         recovering = false;
@@ -682,13 +725,21 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
     protected void onStart() {
         super.onStart();
         started = true;
-        if (player != null) player.setPlayWhenReady(true);
+        judger.onPaused(false);
+        if (player != null) {
+            judger.reset();
+            player.setPlayWhenReady(true);
+            handler.sendEmptyMessage(MSG_POSITION_POLL);
+        }
     }
 
     @Override
     protected void onStop() {
         started = false;
+        judger.onPaused(true);
         openingListWithConfirm = false;
+        handler.removeMessages(MSG_POSITION_POLL);
+        resetStablePlayback();
         // 页面退到后台时暂停直播
         if (player != null) {
             player.setPlayWhenReady(false);
@@ -704,6 +755,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
     }
 
     private void releasePlayer() {
+        resetStablePlayback();
         if (player != null) {
             player.removeListener(this);
             player.release();

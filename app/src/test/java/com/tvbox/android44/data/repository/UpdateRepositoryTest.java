@@ -2,6 +2,10 @@ package com.tvbox.android44.data.repository;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.ResolveInfo;
+import android.net.Uri;
 import android.os.Environment;
 import android.os.Build;
 import android.os.Looper;
@@ -11,6 +15,8 @@ import com.tvbox.android44.data.remote.CancelScope;
 import com.tvbox.android44.data.remote.HttpExecutor;
 import com.tvbox.android44.data.remote.OtaClient;
 import com.tvbox.android44.domain.model.AppUpdate;
+import com.tvbox.android44.feature.settings.UpdateDownload;
+import com.tvbox.android44.feature.settings.UpdateDownloadService;
 import com.tvbox.android44.testutil.AsyncTest;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -18,6 +24,7 @@ import okio.Buffer;
 import org.junit.*;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Robolectric;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.shadows.ShadowEnvironment;
@@ -80,11 +87,31 @@ public class UpdateRepositoryTest {
         });
         AsyncTest.await(downloaded);
         assertTrue(result.get().isSuccess());
-        Intent install = repo.buildInstallIntent(result.get().data());
+        File apk = result.get().data();
+        if (Build.VERSION.SDK_INT < 24) {
+            Intent probe = new Intent(Intent.ACTION_INSTALL_PACKAGE)
+                    .setDataAndType(Uri.fromFile(apk), "application/vnd.android-package-archive");
+            ResolveInfo handler = new ResolveInfo();
+            handler.isDefault = true;
+            handler.activityInfo = new ActivityInfo();
+            handler.activityInfo.name = "Installer";
+            handler.activityInfo.packageName = "test.system.installer";
+            handler.activityInfo.exported = true;
+            handler.activityInfo.applicationInfo = new ApplicationInfo();
+            handler.activityInfo.applicationInfo.packageName = handler.activityInfo.packageName;
+            handler.activityInfo.applicationInfo.flags = ApplicationInfo.FLAG_SYSTEM;
+            Shadows.shadowOf(context.getPackageManager()).addResolveInfoForIntent(probe, handler);
+        }
+        Intent install = repo.buildInstallIntent(apk);
         assertEquals(Intent.ACTION_INSTALL_PACKAGE, install.getAction());
-        assertEquals("content", install.getData().getScheme());
         assertEquals("application/vnd.android-package-archive", install.getType());
-        assertTrue((install.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0);
+        if (Build.VERSION.SDK_INT < 24) {
+            assertEquals("file", install.getData().getScheme());
+            assertEquals("test.system.installer", install.getComponent().getPackageName());
+        } else {
+            assertEquals("content", install.getData().getScheme());
+            assertTrue((install.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0);
+        }
         String[] permissions = context.getPackageManager().getPackageInfo(context.getPackageName(),
                 android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions;
         assertTrue(java.util.Arrays.asList(permissions).contains("android.permission.REQUEST_INSTALL_PACKAGES"));
@@ -225,5 +252,44 @@ public class UpdateRepositoryTest {
         } catch (IOException expected) { }
         assertTrue(scope.isCancelled());
         assertEquals(0, dir.listFiles().length);
+    }
+
+    @Test public void foregroundTransferOutlivesTheSettingsListenerAndIgnoresCancelledResults() throws Exception {
+        TvBoxApp application = (TvBoxApp) context;
+        UpdateDownload download = application.updateDownload();
+        server.enqueue(new MockResponse().setBody(new Buffer().write(payload))
+                .throttleBody(1, 100, TimeUnit.MILLISECONDS));
+        download.start(update());
+        Intent intent = Shadows.shadowOf(application).getNextStartedService();
+        assertEquals(UpdateDownloadService.class.getName(), intent.getComponent().getClassName());
+        UpdateDownloadService service = Robolectric.setupService(UpdateDownloadService.class);
+        try {
+            service.onStartCommand(intent, 0, 1);
+            assertNotNull(Shadows.shadowOf(service).getLastForegroundNotification());
+            assertNotNull(server.takeRequest(5, TimeUnit.SECONDS));
+            download.cancel();
+            assertFalse(download.isActive());
+            assertNull(download.apk());
+
+            server.enqueue(new MockResponse().setBody(new Buffer().write(payload))
+                    .throttleBody(10, 150, TimeUnit.MILLISECONDS));
+            Runnable settingsListener = () -> fail("closed settings received a download event");
+            download.addListener(settingsListener);
+            download.removeListener(settingsListener);
+            download.start(update());
+            Intent retry = Shadows.shadowOf(application).getNextStartedService();
+            service.onStartCommand(retry, 0, 2);
+            CountDownLatch ready = new CountDownLatch(1);
+            Runnable reopened = () -> {
+                if (!download.isActive()) ready.countDown();
+            };
+            download.addListener(reopened);
+            AsyncTest.await(ready);
+            download.removeListener(reopened);
+            assertNull(download.message());
+            assertArrayEquals(payload, readAll(download.apk()));
+        } finally {
+            service.onDestroy();
+        }
     }
 }

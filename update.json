@@ -1,15 +1,21 @@
 ﻿{
-  "versionCode": 11,
-  "versionName": "0.0.10",
-  "apkUrl": "https://gh-proxy.org/https://github.com/ZxxXinI/tvbox-android4/releases/download/v0.0.10/app-release.apk",
-  "apkSha256": "c983a789bc361d67823905ffaa665a6b26095c772d0af909491ab101e8a34a15",
-  "apkSize": 3093180,
+  "versionCode": 12,
+  "versionName": "0.0.12",
+  "apkUrl": "https://gh-proxy.org/https://github.com/ZxxXinI/tvbox-android4/releases/download/v0.0.12/app-release.apk",
+  "apkSha256": "9ae9eeb843e3b1972ecabe7629fa4c947779ef816037825ccbf891f603677851",
+  "apkSize": 3152335,
   "force": false,
   "changelog": [
-    "改善 Android 4.1 至 4.4 与部分 HTTPS 视频源的 TLS 兼容性，降低测速及首页请求失败的概率。",
-    "点播自动换线分别计算首次加载和播中缓冲，默认 10 秒和 15 秒，可在「设置 → 播放管家」调整。",
-    "新增 2.50x 和 3.00x 倍速，同集换线会保留进度和已选倍速。",
-    "新增默认关闭的「点播去广告（实验）」，支持跳过部分有明确插播标记的 HLS 片段。"
+    "新增在线视频缓存与离线播放，支持 MP4、M3U8 等点播资源。",
+    "支持批量缓存剧集、后台下载、暂停、断点续传及失败重试。",
+    "新增缓存管理页面，支持查看下载进度、管理存储空间及播放已缓存视频。",
+    "播放设置新增解码方式和播放倍速选项。",
+    "优化首页滚动逻辑，导航栏、继续观看和最新影片随页面自然滚动。",
+    "优化遥控器焦点导航及手机小屏幕适配。",
+    "修复关闭自动换线后，继续观看播放失败及无法重试的问题。",
+    "修复小屏幕设备影视详情页无法查看选集的问题。",
+    "修复版本更新说明过长导致底部操作按钮无法显示的问题。",
+    "优化播放界面右上角时钟，采用透明背景。"
   ],
-  "apkFallbackUrl": "https://gitee.com/zhen-xin/tvbox-android4/releases/download/v0.0.10/app-release.apk"
+  "apkFallbackUrl": "https://gitee.com/zhen-xin/tvbox-android4/releases/download/v0.0.12/app-release.apk"
 }

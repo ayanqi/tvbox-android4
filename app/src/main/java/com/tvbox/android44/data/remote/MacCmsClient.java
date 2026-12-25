@@ -8,6 +8,7 @@ import com.google.gson.JsonSyntaxException;
 import com.google.gson.stream.JsonReader;
 import com.tvbox.android44.data.remote.dto.VodResponseDto;
 import com.tvbox.android44.domain.model.ApiLine;
+import com.tvbox.android44.domain.model.HomeFilters;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -51,21 +52,27 @@ public class MacCmsClient {
     public VodResponseDto query(ApiLine source, @Nullable String wd, @Nullable String typeId,
                                 @Nullable String ids, int hours, long timeoutMs,
                                 @Nullable CancelScope scope) throws IOException {
-        return request(source, "detail", 1, typeId, wd, ids, hours, timeoutMs, scope);
+        return request(source, "detail", 1, typeId, wd, ids, hours, HomeFilters.NONE, timeoutMs, scope);
     }
 
     public VodResponseDto queryPage(ApiLine source, int page, @Nullable String typeId,
                                     long timeoutMs, @Nullable CancelScope scope) throws IOException {
-        return request(source, "detail", page, typeId, null, null, 0, timeoutMs, scope);
+        return queryPage(source, page, typeId, HomeFilters.NONE, timeoutMs, scope);
+    }
+
+    public VodResponseDto queryPage(ApiLine source, int page, @Nullable String typeId,
+                                    HomeFilters filters, long timeoutMs, @Nullable CancelScope scope) throws IOException {
+        return request(source, "detail", page, typeId, null, null, 0, filters, timeoutMs, scope);
     }
 
     public VodResponseDto listCategories(ApiLine source, long timeoutMs,
                                          @Nullable CancelScope scope) throws IOException {
-        return request(source, "list", 1, null, null, null, 0, timeoutMs, scope);
+        return request(source, "list", 1, null, null, null, 0, HomeFilters.NONE, timeoutMs, scope);
     }
 
     private VodResponseDto request(ApiLine source, String action, int page, @Nullable String typeId,
-                                   @Nullable String wd, @Nullable String ids, int hours, long timeoutMs,
+                                   @Nullable String wd, @Nullable String ids, int hours,
+                                   HomeFilters filters, long timeoutMs,
                                    @Nullable CancelScope scope) throws IOException {
         List<String> addresses = source.addresses();
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
@@ -83,7 +90,7 @@ public class MacCmsClient {
                 failure = new IOException("Invalid source address");
                 continue;
             }
-            Request request = buildRequest(base, action, page, typeId, wd, ids, hours);
+            Request request = buildRequest(base, action, page, typeId, wd, ids, hours, filters);
             try {
                 VodResponseDto dto = parseBody(SourceRequestGate.execute(request, budget, scope));
                 if ("list".equals(action) ? dto.classList == null || dto.classList.isEmpty()
@@ -99,7 +106,7 @@ public class MacCmsClient {
     }
 
     private Request buildRequest(HttpUrl base, String action, int page, @Nullable String typeId,
-                                 @Nullable String wd, @Nullable String ids, int hours) {
+                                 @Nullable String wd, @Nullable String ids, int hours, HomeFilters filters) {
         HttpUrl.Builder url = base.newBuilder().setQueryParameter("ac", action)
                 .setQueryParameter("pg", String.valueOf(page)).fragment(null);
         if (ids != null && !ids.isEmpty()) {
@@ -114,6 +121,9 @@ public class MacCmsClient {
         if (hours > 0) {
             url.setQueryParameter("h", String.valueOf(hours));
         }
+        if (filters.year != null) url.setQueryParameter("year", filters.year);
+        if (filters.area != null) url.setQueryParameter("area", filters.area);
+        if (filters.genre != null) url.setQueryParameter("class", filters.genre);
         return new Request.Builder().url(url.build()).get().build();
     }
 

@@ -16,6 +16,8 @@ import com.tvbox.android44.domain.model.PlayEpisode;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 
 /** 选集网格适配器（大量剧集滚动；选中态每次绑定刷新）。 */
 public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.Holder> {
@@ -28,6 +30,7 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.Holder> 
     private final OnEpisodeClick click;
     private int selected = -1;
     private String lineId = "";
+    private final Set<String> cachedUrls = new HashSet<>();
 
     public EpisodeAdapter(OnEpisodeClick click) {
         this.click = click;
@@ -72,6 +75,16 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.Holder> 
         }
     }
 
+    public void setCachedUrls(Set<String> urls) {
+        Set<String> previous = new HashSet<>(cachedUrls);
+        cachedUrls.clear();
+        cachedUrls.addAll(urls);
+        for (int i = 0; i < episodes.size(); i++) {
+            String url = episodes.get(i).url;
+            if (previous.contains(url) != cachedUrls.contains(url)) notifyItemChanged(i);
+        }
+    }
+
     @NonNull
     @Override
     public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
@@ -84,7 +97,9 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.Holder> 
     @Override
     public void onBindViewHolder(@NonNull final Holder holder, int position) {
         final int index = position;
-        holder.label.setText(episodes.get(index).title);
+        PlayEpisode episode = episodes.get(index);
+        holder.label.setText(cachedUrls.contains(episode.url)
+                ? holder.label.getContext().getString(R.string.cache_episode_badge, episode.title) : episode.title);
         holder.itemView.setSelected(index == selected);
         holder.itemView.setOnClickListener(new View.OnClickListener() {
             @Override

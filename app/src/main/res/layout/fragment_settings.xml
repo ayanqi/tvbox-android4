@@ -67,6 +67,12 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="@string/settings_font_title" />
+
+                    <com.tvbox.android44.feature.settings.SettingsRow
+                        android:id="@+id/settings_shortcut_hints"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/settings_shortcut_hints" />
                 </LinearLayout>
 
                 <TextView
@@ -104,6 +110,29 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="@string/settings_vod_ad_skip" />
+
+                    <com.tvbox.android44.feature.settings.SettingsRow
+                        android:id="@+id/settings_decoder_mode"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/settings_decoder_mode" />
+
+                    <com.tvbox.android44.feature.settings.SettingsRow
+                        android:id="@+id/settings_playback_clock"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/settings_playback_clock" />
+
+                    <com.tvbox.android44.feature.settings.SettingsRow
+                        android:id="@+id/settings_playback_progress"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/settings_playback_progress" />
+                    <com.tvbox.android44.feature.settings.SettingsRow
+                        android:id="@+id/settings_cache_manager"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/cache_manager" />
 
                     <com.tvbox.android44.feature.settings.SettingsRow
                         android:id="@+id/settings_stats"
@@ -200,6 +229,12 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="@string/qr_add_source" />
+
+                    <com.tvbox.android44.feature.settings.SettingsRow
+                        android:id="@+id/settings_douban_hot"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/settings_douban_hot" />
                 </LinearLayout>
 
                 <TextView

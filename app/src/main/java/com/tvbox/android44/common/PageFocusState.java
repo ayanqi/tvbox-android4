@@ -26,7 +26,7 @@ public final class PageFocusState {
                 RecyclerView.ViewHolder holder = list.findContainingViewHolder(focused);
                 if (holder != null) {
                     state.putInt("list", list.getId());
-                    state.putInt("position", holder.getAdapterPosition());
+                    state.putInt("position", holder.getAbsoluteAdapterPosition());
                     state.putLong("item", holder.getItemId());
                 }
                 break;
@@ -53,7 +53,7 @@ public final class PageFocusState {
         }
         final int selected = position;
         RecyclerView.ViewHolder holder = list.findViewHolderForAdapterPosition(selected);
-        if (holder != null && holder.getAdapterPosition() == selected) return holder.itemView.requestFocus();
+        if (holder != null && holder.getAbsoluteAdapterPosition() == selected) return holder.itemView.requestFocus();
         final class PendingFocus implements View.OnLayoutChangeListener, View.OnAttachStateChangeListener, Runnable {
             public void clear() {
                 list.removeOnLayoutChangeListener(this);
@@ -62,7 +62,7 @@ public final class PageFocusState {
             public void run() {
                 if (!root.isShown()) { clear(); return; }
                 RecyclerView.ViewHolder item = list.findViewHolderForAdapterPosition(selected);
-                if (item != null && item.getAdapterPosition() == selected) { clear(); item.itemView.requestFocus(); }
+                if (item != null && item.getAbsoluteAdapterPosition() == selected) { clear(); item.itemView.requestFocus(); }
             }
             public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) { run(); }
             public void onViewAttachedToWindow(View v) { }

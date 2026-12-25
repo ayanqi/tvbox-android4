@@ -16,6 +16,7 @@ public class Movie {
     public String remarks;
     public String year;
     public String area;
+    public String genre;
     public String language;
     public String actor;
     public String director;

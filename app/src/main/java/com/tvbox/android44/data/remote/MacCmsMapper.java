@@ -97,6 +97,7 @@ public final class MacCmsMapper {
         m.remarks = safeTrim(v.vodRemarks);
         m.year = safeTrim(v.vodYear);
         m.area = HtmlCleaner.strip(v.vodArea);
+        m.genre = HtmlCleaner.strip(v.vodClass);
         m.language = HtmlCleaner.strip(v.vodLang);
         m.actor = HtmlCleaner.strip(v.vodActor);
         m.director = HtmlCleaner.strip(v.vodDirector);

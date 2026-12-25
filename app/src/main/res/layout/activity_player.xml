@@ -11,6 +11,33 @@
         android:layout_height="match_parent"
         android:focusable="false" />
 
+    <TextView
+        android:id="@+id/player_clock"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|right"
+        android:layout_marginTop="16dp"
+        android:layout_marginRight="@dimen/tv_page_gutter"
+        android:paddingLeft="8dp"
+        android:paddingRight="8dp"
+        android:textColor="@color/text_primary"
+        android:textSize="35sp"
+        android:shadowColor="#CC000000"
+        android:shadowDx="0"
+        android:shadowDy="2"
+        android:shadowRadius="4"
+        android:visibility="gone" />
+
+    <ProgressBar
+        android:id="@+id/player_full_width_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:layout_gravity="bottom"
+        android:max="1000"
+        android:progressDrawable="@drawable/progress_accent"
+        android:importantForAccessibility="no"
+        android:visibility="gone" />
 
     <FrameLayout android:id="@+id/player_controller" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"

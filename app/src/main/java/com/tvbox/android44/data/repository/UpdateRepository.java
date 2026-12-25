@@ -2,8 +2,13 @@ package com.tvbox.android44.data.repository;
 
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
@@ -41,6 +46,7 @@ import java.util.concurrent.CancellationException;
  * 下载进度、大小/SHA-256 校验、FileProvider + 系统安装器。
  */
 public class UpdateRepository {
+    private static final String APK_MIME = "application/vnd.android-package-archive";
 
     public interface CheckCallback {
         void onResult(Result<AppUpdate> result);
@@ -209,16 +215,52 @@ public class UpdateRepository {
         return null;
     }
 
-    /** FileProvider content URI + 安装专用系统安装器入口。 */
+    /** Open the package installer with the URI scheme supported on this Android version. */
     @SuppressWarnings("deprecation")
     public Intent buildInstallIntent(File apk) {
+        Intent intent = new Intent(Intent.ACTION_INSTALL_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            if (!new File(context.getCacheDir(), "ota").equals(apk.getParentFile())) {
+                throw new SecurityException("Expected a verified APK in the OTA cache");
+            }
+            intent.setDataAndType(Uri.fromFile(apk), APK_MIME);
+            ComponentName installer = findLegacyInstaller(intent);
+            if (installer == null) throw new ActivityNotFoundException();
+            // Pre-N PackageInstaller opens the file path. Grant read access to just this APK
+            // and traversal (without listing) to its dedicated cache directory.
+            if (!apk.getParentFile().setExecutable(true, false) || !apk.setReadable(true, false)) {
+                throw new SecurityException("Can't make the verified APK readable to the package installer");
+            }
+            return intent.setComponent(installer);
+        }
         Uri uri = FileProvider.getUriForFile(context,
                 context.getPackageName() + ".fileprovider", apk);
-        Intent intent = new Intent(Intent.ACTION_INSTALL_PACKAGE);
-        intent.setDataAndType(uri, "application/vnd.android-package-archive");
+        intent.setDataAndType(uri, APK_MIME);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         return intent;
+    }
+
+    private ComponentName findLegacyInstaller(Intent install) {
+        for (ResolveInfo match : context.getPackageManager().queryIntentActivities(
+                install, PackageManager.MATCH_DEFAULT_ONLY)) {
+            if (match.activityInfo == null || !match.activityInfo.exported
+                    || match.activityInfo.applicationInfo == null) continue;
+            int flags = match.activityInfo.applicationInfo.flags;
+            if ((flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0) {
+                return new ComponentName(match.activityInfo.packageName, match.activityInfo.name);
+            }
+        }
+        try {
+            // Some old builds do not return their own installer from the app-side query.
+            ComponentName aosp = new ComponentName("com.android.packageinstaller",
+                    "com.android.packageinstaller.PackageInstallerActivity");
+            android.content.pm.ActivityInfo info = context.getPackageManager().getActivityInfo(aosp, 0);
+            if (info.applicationInfo != null && (info.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0) {
+                return aosp;
+            }
+        } catch (PackageManager.NameNotFoundException ignored) {
+        }
+        return null;
     }
 
     /** 保存已校验安装包到公开 Download/TVBox，方便用户通过文件管理器手动安装。 */

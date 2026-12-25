@@ -2,13 +2,18 @@ package com.tvbox.android44.feature.detail;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
+import androidx.recyclerview.widget.ConcatAdapter;
+import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -17,16 +22,15 @@ import com.tvbox.android44.R;
 import com.tvbox.android44.common.ui.TvUi;
 import com.tvbox.android44.app.TvBoxApp;
 import com.tvbox.android44.common.BaseActivity;
-import com.tvbox.android44.common.FocusScaler;
 import com.tvbox.android44.common.Result;
 import com.tvbox.android44.common.StateLayout;
 import com.tvbox.android44.common.PageFocusState;
 import com.tvbox.android44.common.TvDialogs;
 import com.tvbox.android44.common.ui.ChipAdapter;
 import com.tvbox.android44.common.ui.GridSpacingDecoration;
-import com.tvbox.android44.data.local.SettingsRepository;
 import com.tvbox.android44.data.repository.DetailSupplement;
 import com.tvbox.android44.data.repository.MovieRepository;
+import com.tvbox.android44.data.local.VodCache;
 import com.tvbox.android44.domain.model.ApiLine;
 import com.tvbox.android44.domain.model.Movie;
 import com.tvbox.android44.domain.model.PlayEpisode;
@@ -37,6 +41,8 @@ import com.tvbox.android44.domain.playback.PlaybackSelection;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * 详情页：主详情先显示，后台渐进补线（追加不重置线路/选集/焦点）；
@@ -48,6 +54,7 @@ public class DetailActivity extends BaseActivity {
     public static final String EXTRA_MOVIE_ID = "movieId";
 
     private static final int REQUEST_DETAIL = 1001;
+    private static final int HEADER_ITEMS = 1;
 
     public static void startForResult(Activity from, String apiId, String movieId) {
         Intent intent = new Intent(from, DetailActivity.class);
@@ -65,6 +72,7 @@ public class DetailActivity extends BaseActivity {
     }
 
     private StateLayout state;
+    private View header;
     private TextView title;
     private TextView meta;
     private TextView cast;
@@ -92,6 +100,7 @@ public class DetailActivity extends BaseActivity {
     private WatchHistoryItem resumeHistory;
     private boolean fallbackOffered;
     private View.OnLayoutChangeListener episodeFocusListener;
+    private final Runnable cacheListener = this::refreshCacheBadges;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -110,18 +119,19 @@ public class DetailActivity extends BaseActivity {
         }
 
         state = findViewById(R.id.detail_state);
-        title = findViewById(R.id.detail_title);
-        meta = findViewById(R.id.detail_meta);
-        cast = findViewById(R.id.detail_cast);
-        desc = findViewById(R.id.detail_desc);
-        descriptionButton = findViewById(R.id.detail_description_button);
-        status = findViewById(R.id.detail_status);
-        poster = findViewById(R.id.detail_poster);
-        linesView = findViewById(R.id.detail_lines);
         episodesView = findViewById(R.id.detail_episodes);
-        continueBtn = findViewById(R.id.detail_continue);
-        playBtn = findViewById(R.id.detail_play);
-        TextView back = findViewById(R.id.detail_back);
+        header = getLayoutInflater().inflate(R.layout.section_detail_header, null, false);
+        title = header.findViewById(R.id.detail_title);
+        meta = header.findViewById(R.id.detail_meta);
+        cast = header.findViewById(R.id.detail_cast);
+        desc = header.findViewById(R.id.detail_desc);
+        descriptionButton = header.findViewById(R.id.detail_description_button);
+        status = header.findViewById(R.id.detail_status);
+        poster = header.findViewById(R.id.detail_poster);
+        linesView = header.findViewById(R.id.detail_lines);
+        continueBtn = header.findViewById(R.id.detail_continue);
+        playBtn = header.findViewById(R.id.detail_play);
+        TextView back = header.findViewById(R.id.detail_back);
         TvUi.leadingIcon(back, R.drawable.tv_ic_back);
         back.setOnClickListener(view -> finish());
         playBtn.setCompoundDrawables(TvUi.icon(this, R.drawable.tv_ic_play, R.color.chip_selected_text, 18), null, null, null);
@@ -136,15 +146,29 @@ public class DetailActivity extends BaseActivity {
         linesView.setAdapter(lineAdapter);
 
         episodesView.addItemDecoration(new GridSpacingDecoration(
-                (int) (getResources().getDisplayMetrics().density * 8)));
+                (int) (getResources().getDisplayMetrics().density * 8)) {
+            @Override public void getItemOffsets(Rect offsets, View view, RecyclerView parent,
+                                                  RecyclerView.State state) {
+                if (view == header) offsets.setEmpty();
+                else super.getItemOffsets(offsets, view, parent, state);
+            }
+        });
         episodeAdapter = new EpisodeAdapter(new EpisodeAdapter.OnEpisodeClick() {
             @Override
             public void onEpisodeClick(int index) {
                 playEpisode(index);
             }
         });
-        episodesView.setLayoutManager(new EpisodeGridLayoutManager(this, episodeAdapter));
-        episodesView.setAdapter(episodeAdapter);
+        EpisodeGridLayoutManager layout = new EpisodeGridLayoutManager(this, episodeAdapter);
+        layout.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup() {
+            @Override public int getSpanSize(int position) {
+                return position < HEADER_ITEMS ? layout.getSpanCount() : 1;
+            }
+        });
+        episodesView.setLayoutManager(layout);
+        ConcatAdapter.Config config = new ConcatAdapter.Config.Builder()
+                .setStableIdMode(ConcatAdapter.Config.StableIdMode.SHARED_STABLE_IDS).build();
+        episodesView.setAdapter(new ConcatAdapter(config, new HeaderAdapter(header), episodeAdapter));
 
         descriptionButton.setOnClickListener(anchor -> {
             AlertDialog dialog = new AlertDialog.Builder(this, R.style.TvDialog)
@@ -170,6 +194,7 @@ public class DetailActivity extends BaseActivity {
                 playFromHistory();
             }
         });
+        header.findViewById(R.id.detail_cache).setOnClickListener(this::chooseEpisodesToCache);
 
         if (resumeHistory != null) loadDetail();
         else {
@@ -243,8 +268,41 @@ public class DetailActivity extends BaseActivity {
             status.setText(R.string.detail_no_lines);
             status.setVisibility(View.VISIBLE);
         }
-        if (!PageFocusState.restore(findViewById(android.R.id.content), pendingFocus)) playBtn.requestFocus();
+        restoreInitialFocus(pendingFocus);
         pendingFocus = null;
+    }
+
+    private void restoreInitialFocus(@Nullable Bundle bookmark) {
+        if (bookmark != null && bookmark.getInt("list") == R.id.detail_episodes
+                && bookmark.getInt("position") >= HEADER_ITEMS
+                && PageFocusState.restore(episodesView, bookmark)) return;
+        final Bundle headerFocus = bookmark == null ? new Bundle() : new Bundle(bookmark);
+        if (headerFocus.getInt("list") == R.id.detail_episodes) headerFocus.remove("list");
+        episodesView.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View view, int l, int t, int r, int b,
+                                                 int oldL, int oldT, int oldR, int oldB) {
+                episodesView.removeOnLayoutChangeListener(this);
+                if (!PageFocusState.restore(header, headerFocus)) playBtn.requestFocus();
+            }
+        });
+        episodesView.scrollToPosition(0);
+    }
+
+    private static final class HeaderAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        private final View header;
+
+        HeaderAdapter(View header) {
+            this.header = header;
+            setHasStableIds(true);
+        }
+
+        @NonNull @Override public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+            return new RecyclerView.ViewHolder(header) {};
+        }
+
+        @Override public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {}
+        @Override public int getItemCount() { return HEADER_ITEMS; }
+        @Override public long getItemId(int position) { return Long.MIN_VALUE; }
     }
 
     private void offerHistoricalAddress() {
@@ -277,7 +335,7 @@ public class DetailActivity extends BaseActivity {
         }
         cast.setText(c.toString());
         cast.setVisibility(c.length() == 0 ? View.GONE : View.VISIBLE);
-        TextView remarks = findViewById(R.id.detail_remarks);
+        TextView remarks = header.findViewById(R.id.detail_remarks);
         remarks.setText(movie.remarks);
         remarks.setVisibility(android.text.TextUtils.isEmpty(movie.remarks) ? View.GONE : View.VISIBLE);
         updateEpisodeHeading();
@@ -372,6 +430,7 @@ public class DetailActivity extends BaseActivity {
         selectedLineId = lineId;
         lineAdapter.setSelected(lineId);
         episodeAdapter.setEpisodes(lineId, source.episodes, selectedEpisode);
+        refreshCacheBadges();
         if (fromUser && currentTitle != null) {
             for (int i = 0; i < source.episodes.size(); i++) {
                 if (source.episodes.get(i).title.equals(currentTitle)) {
@@ -393,9 +452,9 @@ public class DetailActivity extends BaseActivity {
     private void updateEpisodeHeading() {
         PlaySource source = movie == null ? null : findSource(selectedLineId);
         int count = source == null ? 0 : source.episodes.size();
-        ((TextView) findViewById(R.id.detail_episode_title)).setText(count > 0
+        ((TextView) header.findViewById(R.id.detail_episode_title)).setText(count > 0
                 ? getString(R.string.tv_episode_count, count) : getString(R.string.tv_show_all_episodes));
-        ((TextView) findViewById(R.id.detail_episode_current)).setText(selectedEpisode >= 0 && count > 0
+        ((TextView) header.findViewById(R.id.detail_episode_current)).setText(selectedEpisode >= 0 && count > 0
                 ? getString(R.string.tv_selected_episode, selectedEpisode + 1) : "");
     }
 
@@ -455,7 +514,94 @@ public class DetailActivity extends BaseActivity {
         selectedEpisode = index;
         episodeAdapter.setSelected(index);
         updateEpisodeHeading();
-        PlayerActivity.startForResult(this, apiId, movieId, selectedLineId, index);
+        WatchHistoryItem media = cacheMedia(source, index);
+        VodCache.Task cached = TvBoxApp.get().vodCache().find(media);
+        if (cached != null && cached.state == VodCache.State.COMPLETE) {
+            PlayerActivity.playCached(this, media);
+        } else PlayerActivity.startForResult(this, apiId, movieId, selectedLineId, index);
+    }
+
+    private WatchHistoryItem cacheMedia(PlaySource source, int index) {
+        WatchHistoryItem info = new WatchHistoryItem();
+        info.apiLineId = apiId; info.movieId = movieId; info.movieName = movie.name;
+        info.apiLineName = source.sourceName; info.lineId = source.lineId; info.lineName = source.lineName;
+        info.movieYear = movie.year; info.typeName = movie.typeName; info.remarks = movie.remarks;
+        info.posterUrl = movie.posterUrl; info.episodeIndex = index;
+        info.episodeTitle = source.episodes.get(index).title; info.episodeUrl = source.episodes.get(index).url;
+        return info;
+    }
+
+    private void refreshCacheBadges() {
+        if (movie == null || episodeAdapter == null) return;
+        PlaySource source = findSource(selectedLineId);
+        if (source == null) return;
+        Set<String> done = new HashSet<>();
+        for (int i = 0; i < source.episodes.size(); i++) {
+            VodCache.Task task = TvBoxApp.get().vodCache().find(cacheMedia(source, i));
+            if (task != null && task.state == VodCache.State.COMPLETE) done.add(task.media.episodeUrl);
+        }
+        episodeAdapter.setCachedUrls(done);
+    }
+
+    private void chooseEpisodesToCache(View anchor) {
+        PlaySource source = movie == null ? null : findSource(selectedLineId);
+        if (source == null || source.episodes.isEmpty()) {
+            Toast.makeText(this, R.string.cache_no_address, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        List<WatchHistoryItem> candidates = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        int initial = -1;
+        for (int i = 0; i < source.episodes.size(); i++) {
+            WatchHistoryItem media = cacheMedia(source, i);
+            if (!VodCache.supportedAddress(media.episodeUrl) || TvBoxApp.get().vodCache().find(media) != null) continue;
+            if (i == selectedEpisode) initial = candidates.size();
+            candidates.add(media);
+            labels.add(media.episodeTitle);
+        }
+        if (candidates.isEmpty()) {
+            startActivity(new Intent(this, com.tvbox.android44.feature.cache.VodCacheActivity.class));
+            return;
+        }
+        boolean[] checked = new boolean[candidates.size()];
+        if (initial >= 0) checked[initial] = true;
+        AlertDialog dialog = new AlertDialog.Builder(this, R.style.TvDialog)
+                .setTitle(R.string.cache_select_episodes)
+                .setMultiChoiceItems(labels.toArray(new String[0]), checked, (d, index, value) -> checked[index] = value)
+                .setNeutralButton(R.string.cache_select_all, null)
+                .setPositiveButton(R.string.cache_confirm, null)
+                .setNegativeButton(android.R.string.cancel, null)
+                .create();
+        dialog.setOnDismissListener(ignored -> anchor.requestFocus());
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
+            for (int i = 0; i < checked.length; i++) {
+                checked[i] = true;
+                dialog.getListView().setItemChecked(i, true);
+            }
+        });
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            List<WatchHistoryItem> selected = new ArrayList<>();
+            for (int i = 0; i < checked.length; i++) if (checked[i]) selected.add(candidates.get(i));
+            if (selected.isEmpty()) {
+                Toast.makeText(this, R.string.cache_choose_episode, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            TvBoxApp.get().vodCache().enqueue(selected);
+            Toast.makeText(this, R.string.cache_added, Toast.LENGTH_SHORT).show();
+            dialog.dismiss();
+        });
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        TvBoxApp.get().vodCache().addListener(cacheListener);
+        refreshCacheBadges();
+    }
+
+    @Override protected void onStop() {
+        TvBoxApp.get().vodCache().removeListener(cacheListener);
+        super.onStop();
     }
 
     private void playFromHistory() {
@@ -496,7 +642,7 @@ public class DetailActivity extends BaseActivity {
         final Runnable focus = new Runnable() {
             @Override public void run() {
                 if (isFinishing() || isActivityDestroyed() || selectedEpisode != target) return;
-                RecyclerView.ViewHolder holder = episodesView.findViewHolderForAdapterPosition(target);
+                RecyclerView.ViewHolder holder = episodesView.findViewHolderForAdapterPosition(HEADER_ITEMS + target);
                 if (holder != null) {
                     holder.itemView.requestFocus();
                     if (episodeFocusListener != null) episodesView.removeOnLayoutChangeListener(episodeFocusListener);
@@ -508,7 +654,7 @@ public class DetailActivity extends BaseActivity {
             @Override public void onLayoutChange(View view, int l, int t, int r, int b, int ol, int ot, int or, int ob) { focus.run(); }
         };
         episodesView.addOnLayoutChangeListener(episodeFocusListener);
-        episodesView.scrollToPosition(target);
+        episodesView.scrollToPosition(HEADER_ITEMS + target);
         episodesView.post(focus);
     }
 

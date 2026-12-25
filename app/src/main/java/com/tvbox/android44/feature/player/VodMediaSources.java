@@ -2,11 +2,13 @@ package com.tvbox.android44.feature.player;
 
 import android.net.Uri;
 
+import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.MediaItem;
 import com.google.android.exoplayer2.PlaybackException;
 import com.google.android.exoplayer2.source.MediaSource;
 import com.google.android.exoplayer2.source.ProgressiveMediaSource;
 import com.google.android.exoplayer2.source.hls.HlsMediaSource;
+import com.google.android.exoplayer2.source.hls.HlsDataSourceFactory;
 import com.google.android.exoplayer2.upstream.DataSource;
 import com.google.android.exoplayer2.upstream.DataSpec;
 import com.google.android.exoplayer2.upstream.TransferListener;
@@ -19,12 +21,18 @@ import java.util.Map;
 /** Observes the actual media response, without an extra probe request. */
 final class VodMediaSources implements DataSource.Factory {
     private final DataSource.Factory delegate;
+    private final DataSource.Factory manifestDelegate;
     private volatile String contentType = "";
     private final boolean adSkipEnabled;
     private HlsAdSkipper adSkipper;
 
     VodMediaSources(DataSource.Factory delegate, boolean adSkipEnabled) {
+        this(delegate, delegate, adSkipEnabled);
+    }
+
+    VodMediaSources(DataSource.Factory delegate, DataSource.Factory manifestDelegate, boolean adSkipEnabled) {
         this.delegate = delegate;
+        this.manifestDelegate = manifestDelegate;
         this.adSkipEnabled = adSkipEnabled;
     }
 
@@ -37,7 +45,8 @@ final class VodMediaSources implements DataSource.Factory {
         MediaItem item = MediaItem.fromUri(url);
         adSkipper = hls && adSkipEnabled ? new HlsAdSkipper() : null;
         if (!hls) return new ProgressiveMediaSource.Factory(this).createMediaSource(item);
-        HlsMediaSource.Factory factory = new HlsMediaSource.Factory(this);
+        HlsMediaSource.Factory factory = new HlsMediaSource.Factory((HlsDataSourceFactory) type ->
+                observe((type == C.DATA_TYPE_MEDIA ? delegate : manifestDelegate).createDataSource()));
         if (adSkipper != null) factory.setPlaylistParserFactory(adSkipper);
         return factory.createMediaSource(item);
     }
@@ -56,7 +65,10 @@ final class VodMediaSources implements DataSource.Factory {
     }
 
     @Override public DataSource createDataSource() {
-        final DataSource data = delegate.createDataSource();
+        return observe(delegate.createDataSource());
+    }
+
+    private DataSource observe(final DataSource data) {
         return new DataSource() {
             @Override public void addTransferListener(TransferListener listener) { data.addTransferListener(listener); }
             @Override public long open(DataSpec spec) throws IOException {

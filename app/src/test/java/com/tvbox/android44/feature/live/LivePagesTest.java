@@ -1,6 +1,7 @@
 package com.tvbox.android44.feature.live;
 
 import android.app.Activity;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -11,8 +12,15 @@ import android.widget.TextView;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.google.android.exoplayer2.ExoPlayer;
+import com.google.android.exoplayer2.PlaybackException;
+import com.google.android.exoplayer2.Player;
+import com.google.android.exoplayer2.source.MediaSource;
+import com.google.android.exoplayer2.video.VideoSize;
 import com.tvbox.android44.R;
 import com.tvbox.android44.app.TvBoxApp;
+import com.tvbox.android44.common.PageFocusState;
+import com.tvbox.android44.data.local.PlatformLiveFavorites;
 import com.tvbox.android44.domain.model.LiveChannel;
 import com.tvbox.android44.feature.platformlive.PlatformLiveActivity;
 
@@ -21,14 +29,19 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
+import org.robolectric.Shadows;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.LooperMode;
+import org.robolectric.shadows.ShadowDialog;
 
+import java.lang.reflect.Proxy;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import okhttp3.mockwebserver.Dispatcher;
@@ -181,6 +194,200 @@ public class LivePagesTest {
         assertTrue(activity.isFinishing());
     }
 
+    @Test public void televisionRemembersOnlyStableManualLinesPerChannelAndAcrossReopen() throws Exception {
+        serveTelevision("one", "two", "three", "four");
+        TestLiveTvActivity activity = openTelevision();
+        assertLine(activity, "one");
+
+        sendKey(activity, KeyEvent.KEYCODE_DPAD_UP);
+        assertLine(activity, "four");
+        activity.current.state(Player.STATE_READY);
+        advancePlayback(activity, 6);
+        activity.current.state(Player.STATE_BUFFERING);
+        activity.current.state(Player.STATE_READY);
+        advancePlayback(activity, 6);
+        controller.pause().stop();
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(15, TimeUnit.SECONDS);
+        controller.start().resume();
+        advancePlayback(activity, 6);
+        sendKey(activity, KeyEvent.KEYCODE_DPAD_RIGHT);
+        assertLine(activity, "other-one");
+        sendKey(activity, KeyEvent.KEYCODE_DPAD_LEFT);
+        assertLine(activity, "one");
+
+        sendKey(activity, KeyEvent.KEYCODE_DPAD_UP);
+        activity.current.state(Player.STATE_READY);
+        advancePlayback(activity, 11);
+        sendKey(activity, KeyEvent.KEYCODE_DPAD_RIGHT);
+        assertLine(activity, "other-one");
+        sendKey(activity, KeyEvent.KEYCODE_DPAD_LEFT);
+        assertLine(activity, "four");
+
+        controller.pause().stop().destroy();
+        controller = null;
+        assertLine(openTelevision(), "four");
+    }
+
+    @Test public void televisionRemembersAutomaticRecoveryAndKeepsMatchingTheAddressAfterRefresh() throws Exception {
+        AtomicReference<String> playlist = serveTelevision("one", "two", "three", "four");
+        TestLiveTvActivity activity = openTelevision();
+        activity.current.fail();
+        assertLine(activity, "two");
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(7, TimeUnit.SECONDS);
+        assertLine(activity, "three");
+        activity.current.fail();
+        assertLine(activity, "four");
+        activity.current.state(Player.STATE_READY);
+        advancePlayback(activity, 11);
+
+        sendKey(activity, KeyEvent.KEYCODE_DPAD_RIGHT);
+        sendKey(activity, KeyEvent.KEYCODE_DPAD_LEFT);
+        assertLine(activity, "four");
+        activity.current.fail();
+        assertLine(activity, "one");
+        activity.current.fail();
+        assertLine(activity, "two");
+        activity.current.state(Player.STATE_READY);
+        advancePlayback(activity, 11);
+
+        playlist.set(televisionPlaylist("three", "one", "four", "two"));
+        refreshTelevision(activity);
+        assertLine(activity, "two");
+
+        playlist.set(televisionPlaylist("three", "one", "four"));
+        refreshTelevision(activity);
+        assertLine(activity, "three");
+    }
+
+    @Test public void televisionDoesNotReuseTheRememberedLineForADifferentSubscription() throws Exception {
+        serveTelevision("one", "two");
+        TestLiveTvActivity activity = openTelevision();
+        sendKey(activity, KeyEvent.KEYCODE_DPAD_DOWN);
+        assertLine(activity, "two");
+        activity.current.state(Player.STATE_READY);
+        advancePlayback(activity, 11);
+
+        TvBoxApp.get().settings().setIptvUrl(server.url("/other-channels.txt").toString());
+        refreshTelevision(activity);
+        assertLine(activity, "one");
+    }
+
+    private AtomicReference<String> serveTelevision(String... lines) {
+        AtomicReference<String> playlist = new AtomicReference<>(televisionPlaylist(lines));
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                return new MockResponse().setBody(playlist.get());
+            }
+        });
+        TvBoxApp.get().settings().setIptvUrl(server.url("/channels.txt").toString());
+        return playlist;
+    }
+
+    private String televisionPlaylist(String... lines) {
+        StringBuilder text = new StringBuilder("Group A,#genre#\n");
+        for (String line : lines) text.append("First,").append(server.url("/" + line + ".m3u8")).append('\n');
+        return text.append("Group B,#genre#\nFirst,").append(server.url("/other-one.m3u8"))
+                .append("\nFirst,").append(server.url("/other-two.m3u8")).toString();
+    }
+
+    private TestLiveTvActivity openTelevision() throws Exception {
+        ActivityController<TestLiveTvActivity> screen = Robolectric.buildActivity(TestLiveTvActivity.class)
+                .create().start().resume().visible();
+        controller = screen;
+        await(() -> screen.get().current != null);
+        return screen.get();
+    }
+
+    private static void refreshTelevision(TestLiveTvActivity activity) throws Exception {
+        ControlledLivePlayer previous = activity.current;
+        sendKey(activity, KeyEvent.KEYCODE_MENU);
+        androidx.appcompat.app.AlertDialog dialog = (androidx.appcompat.app.AlertDialog) ShadowDialog.getLatestDialog();
+        android.widget.ListView list = dialog.getListView();
+        assertTrue(list.performItemClick(null, 2, list.getAdapter().getItemId(2)));
+        await(() -> activity.current != previous);
+    }
+
+    private static void advancePlayback(TestLiveTvActivity activity, int seconds) {
+        ControlledLivePlayer playing = activity.current;
+        for (int i = 0; i < seconds; i++) {
+            playing.position += 1000;
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS);
+        }
+        assertSame(playing, activity.current);
+    }
+
+    private static void assertLine(TestLiveTvActivity activity, String line) {
+        assertEquals("/" + line + ".m3u8", activity.current.source.getMediaItem().localConfiguration.uri.getPath());
+    }
+
+    public static class TestLiveTvActivity extends LiveTvActivity {
+        ControlledLivePlayer current;
+
+        @Override protected ExoPlayer createPlayer() {
+            current = new ControlledLivePlayer();
+            return current.player;
+        }
+    }
+
+    private static final class ControlledLivePlayer {
+        Player.Listener listener;
+        MediaSource source;
+        int state;
+        long position;
+        boolean playWhenReady;
+
+        final ExoPlayer player = (ExoPlayer) Proxy.newProxyInstance(ExoPlayer.class.getClassLoader(),
+                new Class<?>[]{ExoPlayer.class}, (proxy, method, args) -> {
+                    switch (method.getName()) {
+                        case "addListener":
+                            if (args[0] instanceof LiveTvActivity) listener = (Player.Listener) args[0];
+                            return null;
+                        case "removeListener":
+                            if (args[0] == listener) listener = null;
+                            return null;
+                        case "getApplicationLooper": return Looper.getMainLooper();
+                        case "getPlaybackState": return state;
+                        case "getPlayWhenReady": return playWhenReady;
+                        case "isPlaying": return isPlaying();
+                        case "getCurrentPosition": return position;
+                        case "getCurrentCues": return Collections.emptyList();
+                        case "getVideoSize": return VideoSize.UNKNOWN;
+                        case "getAvailableCommands": return Player.Commands.EMPTY;
+                        case "setMediaSource":
+                            source = (MediaSource) args[0];
+                            return null;
+                        case "setPlayWhenReady":
+                            playWhenReady = (Boolean) args[0];
+                            if (listener != null) listener.onIsPlayingChanged(isPlaying());
+                            return null;
+                        case "prepare":
+                            state(Player.STATE_BUFFERING);
+                            return null;
+                        default:
+                            if (method.getReturnType() == boolean.class) return false;
+                            if (method.getReturnType() == int.class) return 0;
+                            if (method.getReturnType() == long.class) return 0L;
+                            return null;
+                    }
+                });
+
+        private boolean isPlaying() {
+            return playWhenReady && state == Player.STATE_READY;
+        }
+
+        void state(int value) {
+            state = value;
+            if (listener != null) {
+                listener.onPlaybackStateChanged(state);
+                if (listener != null) listener.onIsPlayingChanged(isPlaying());
+            }
+        }
+
+        void fail() {
+            listener.onPlayerError(new PlaybackException("Unavailable", null, PlaybackException.ERROR_CODE_IO_UNSPECIFIED));
+        }
+    }
+
     private static void tapVideo(Activity activity) {
         View root = activity.findViewById(R.id.live_root);
         float x = root.getWidth() * 0.75f;
@@ -283,6 +490,52 @@ public class LivePagesTest {
                 .findViewById(R.id.room_title)).getText().toString());
         activity.onBackPressed();
         assertTrue(activity.isFinishing());
+    }
+
+    @Test public void platformSearchFindsAnAnchorOnTheNextPageAndSavesTheRoom() throws Exception {
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                String path = request.getRequestUrl().encodedPath();
+                if (path.endsWith("/sites")) return json("{\"sites\":[{\"id\":\"sample\",\"name\":\"Site\"}]}");
+                if (path.endsWith("/categories")) {
+                    return json("{\"categories\":[{\"id\":\"game\",\"name\":\"Game\"}]}");
+                }
+                if (path.endsWith("/rooms") && "2".equals(request.getRequestUrl().queryParameter("page"))) {
+                    return json("{\"rooms\":[{\"roomId\":\"2\",\"title\":\"Adventure\",\"anchorName\":\"Alice\"}],"
+                            + "\"hasMore\":false}");
+                }
+                return json("{\"rooms\":[{\"roomId\":\"1\",\"title\":\"First\",\"anchorName\":\"Bob\"}],"
+                        + "\"hasMore\":true}");
+            }
+        });
+        TvBoxApp.get().settings().setPlatformLiveUrl(server.url("/").toString());
+        ActivityController<PlatformLiveActivity> platform = Robolectric.buildActivity(PlatformLiveActivity.class)
+                .create().start().resume().visible();
+        controller = platform;
+        PlatformLiveActivity activity = platform.get();
+        RecyclerView list = activity.findViewById(R.id.platform_list);
+        await(() -> list.isShown() && list.getAdapter().getItemCount() == 1);
+        assertTrue(activity.findViewById(R.id.platform_room_search).performClick());
+        androidx.appcompat.app.AlertDialog dialog =
+                (androidx.appcompat.app.AlertDialog) ShadowDialog.getLatestDialog();
+        android.widget.EditText query = (android.widget.EditText) dialog.getCurrentFocus();
+        query.setText("aLiCe");
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
+        long expectedRoom = PageFocusState.stableId("sample|2");
+        await(() -> list.isShown() && list.getAdapter().getItemCount() == 1
+                && list.getAdapter().getItemId(0) == expectedRoom);
+        layout(activity);
+        View room = item(list, 0);
+        assertEquals("Adventure", ((TextView) room.findViewById(R.id.room_title)).getText().toString());
+        View favorite = room.findViewById(R.id.room_favorite);
+        assertTrue("favorite must be focusable", favorite.isFocusable());
+        assertTrue(favorite.performClick());
+        assertEquals("2", new PlatformLiveFavorites(activity).all().get(0).roomId);
+        assertTrue(activity.findViewById(R.id.platform_favorites).performClick());
+        layout(activity);
+        assertEquals(1, list.getAdapter().getItemCount());
+        assertTrue(item(list, 0).findViewById(R.id.room_favorite).performClick());
+        assertTrue(new PlatformLiveFavorites(activity).all().isEmpty());
     }
 
     public static class HostActivity extends Activity {}

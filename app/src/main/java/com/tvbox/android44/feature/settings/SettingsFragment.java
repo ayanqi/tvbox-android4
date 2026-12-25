@@ -30,6 +30,7 @@ import com.tvbox.android44.BuildConfig;
 import com.tvbox.android44.R;
 import com.tvbox.android44.common.ui.TvUi;
 import com.tvbox.android44.feature.player.PlayerOptionsDialog;
+import com.tvbox.android44.feature.player.VideoDecoderPreference;
 import com.tvbox.android44.app.TvBoxApp;
 import com.tvbox.android44.common.AppConstants;
 import com.tvbox.android44.common.FocusUtils;
@@ -62,12 +63,13 @@ public class SettingsFragment extends Fragment {
 
     private static final int REQUEST_SAVE_APK_STORAGE = 4107;
     private static final int[] LEFT_ROWS = {
-            R.id.settings_font, R.id.settings_auto_line,
+            R.id.settings_font, R.id.settings_shortcut_hints, R.id.settings_auto_line,
             R.id.settings_intro_skip, R.id.settings_vod_wait, R.id.settings_vod_ad_skip,
-            R.id.settings_stats, R.id.settings_stats_clear
+            R.id.settings_decoder_mode, R.id.settings_playback_clock, R.id.settings_playback_progress,
+            R.id.settings_cache_manager, R.id.settings_stats, R.id.settings_stats_clear
     };
     private static final int[] RIGHT_ROWS = {
-            R.id.settings_api, R.id.settings_api_manage, R.id.settings_api_qr,
+            R.id.settings_api, R.id.settings_api_manage, R.id.settings_api_qr, R.id.settings_douban_hot,
             R.id.settings_ai_provider, R.id.settings_ai_key, R.id.settings_ai_qr,
             R.id.settings_check_toggle, R.id.settings_update_action
     };
@@ -98,7 +100,7 @@ public class SettingsFragment extends Fragment {
     private View qrReturnTo;
     private UpdateRepository.CheckHandle updateHandle;
     private File downloadedApk;
-    private boolean downloading;
+    private final Runnable updateProgressListener = this::renderUpdateDownload;
     private boolean savingApk;
     private AppUpdate pendingStartupUpdate;
     private int viewGeneration;
@@ -150,6 +152,30 @@ public class SettingsFragment extends Fragment {
             refresh();
         });
         btnCheckToggle = root.findViewById(R.id.settings_check_toggle);
+        root.findViewById(R.id.settings_decoder_mode).setOnClickListener(view -> pickDecoder());
+        root.findViewById(R.id.settings_playback_clock).setOnClickListener(view -> {
+            SettingsRepository settings = TvBoxApp.get().settings();
+            settings.setShowPlaybackClock(!settings.showPlaybackClock());
+            refresh();
+        });
+        root.findViewById(R.id.settings_cache_manager).setOnClickListener(view ->
+                startActivity(new Intent(requireContext(), com.tvbox.android44.feature.cache.VodCacheActivity.class)));
+        root.findViewById(R.id.settings_playback_progress).setOnClickListener(view -> {
+            SettingsRepository settings = TvBoxApp.get().settings();
+            settings.setShowPlaybackProgress(!settings.showPlaybackProgress());
+            refresh();
+        });
+        root.findViewById(R.id.settings_shortcut_hints).setOnClickListener(view -> {
+            SettingsRepository settings = TvBoxApp.get().settings();
+            settings.setShowShortcutHints(!settings.showShortcutHints());
+            if (getActivity() instanceof MainActivity) ((MainActivity) getActivity()).refreshShortcutHints();
+            refresh();
+        });
+        root.findViewById(R.id.settings_douban_hot).setOnClickListener(view -> {
+            SettingsRepository settings = TvBoxApp.get().settings();
+            settings.setShowDoubanHot(!settings.showDoubanHot());
+            refresh();
+        });
         btnUpdateAction = root.findViewById(R.id.settings_update_action);
         otaStatus = root.findViewById(R.id.settings_ota_status);
         otaProgress = root.findViewById(R.id.settings_ota_progress);
@@ -284,9 +310,6 @@ public class SettingsFragment extends Fragment {
         });
 
         btnUpdateAction.setValue(getString(R.string.current_version, BuildConfig.VERSION_NAME));
-        if (downloadedApk != null) {
-            btnUpdateAction.setLabel(R.string.install_update);
-        }
         refresh();
 
         // 遥控器兜底：进入设置页时若无焦点则落到第一个可操作控件
@@ -449,6 +472,33 @@ public class SettingsFragment extends Fragment {
         btnCheckToggle.setValue(getString(s.checkUpdateOnStart() ? R.string.enabled : R.string.disabled));
         btnIptv.setText(getString(R.string.iptv_url_label, s.iptvUrl()));
         btnPlatform.setText(getString(R.string.platform_url_label, s.platformLiveUrl()));
+        View root = btnFont.getRootView();
+        ((SettingsRow) root.findViewById(R.id.settings_decoder_mode)).setValue(
+                getString(DECODER_LABELS[VideoDecoderPreference.fromStorage(s.videoDecoderPreference()).ordinal()]));
+        showOptionState(root, R.id.settings_playback_clock, s.showPlaybackClock());
+        showOptionState(root, R.id.settings_playback_progress, s.showPlaybackProgress());
+        showOptionState(root, R.id.settings_shortcut_hints, s.showShortcutHints());
+        showOptionState(root, R.id.settings_douban_hot, s.showDoubanHot());
+    }
+
+    private static final int[] DECODER_LABELS = {
+            R.string.settings_decoder_auto, R.string.settings_decoder_hardware, R.string.settings_decoder_software
+    };
+
+    private void showOptionState(View root, int id, boolean value) {
+        ((SettingsRow) root.findViewById(id)).setValue(getString(value ? R.string.enabled : R.string.disabled));
+    }
+
+    private void pickDecoder() {
+        SettingsRepository settings = TvBoxApp.get().settings();
+        List<String> labels = new ArrayList<>();
+        for (int label : DECODER_LABELS) labels.add(getString(label));
+        playbackSettingsDialog = TvDialogs.singleChoice(requireActivity(), getString(R.string.settings_decoder_mode),
+                labels, VideoDecoderPreference.fromStorage(settings.videoDecoderPreference()).ordinal(), index -> {
+                    settings.setVideoDecoderPreference(VideoDecoderPreference.values()[index].name());
+                    refresh();
+                });
+        playbackSettingsDialog.setOnDismissListener(dialog -> playbackSettingsDialog = null);
     }
 
     // ===== 外观 =====
@@ -642,6 +692,7 @@ public class SettingsFragment extends Fragment {
     // ===== OTA =====
 
     public void offerStartupUpdate(AppUpdate update) {
+        if (TvBoxApp.get().updateDownload().isActive() || TvBoxApp.get().updateDownload().apk() != null) return;
         pendingStartupUpdate = update;
         if (isAdded() && getView() != null && !isHidden()) {
             pendingStartupUpdate = null;
@@ -658,12 +709,20 @@ public class SettingsFragment extends Fragment {
     }
 
     private void onUpdateActionClicked() {
-        if (downloading) {
-            toast("正在下载中，请稍候");
+        UpdateDownload download = TvBoxApp.get().updateDownload();
+        if (download.isActive()) {
+            TvDialogs.confirm(requireActivity(), getString(R.string.ota_cancel_download),
+                    getString(R.string.ota_cancel_download_question), download::cancel);
             return;
         }
+        downloadedApk = download.apk();
         if (downloadedApk != null) {
-            installApk();
+            new AlertDialog.Builder(requireActivity(), R.style.TvDialog)
+                    .setTitle(R.string.ota_ready_to_install)
+                    .setPositiveButton(R.string.install_update, (dialog, which) -> installApk())
+                    .setNeutralButton(R.string.save_apk, (dialog, which) -> saveDownloadedApk())
+                    .setNegativeButton(R.string.cancel, null)
+                    .show();
             return;
         }
         checkUpdate();
@@ -676,6 +735,7 @@ public class SettingsFragment extends Fragment {
         updateHandle = TvBoxApp.get().updates().check(new UpdateRepository.CheckCallback() {
             @Override
             public void onResult(Result<AppUpdate> result) {
+                updateHandle = null;
                 if (!isAdded() || getView() == null) {
                     return;
                 }
@@ -709,7 +769,7 @@ public class SettingsFragment extends Fragment {
                 message.append("· ").append(line).append('\n');
             }
         }
-        message.append("\n是否下载并安装？");
+        message.append('\n').append(getString(R.string.ota_confirm_download));
         TvDialogs.confirm(getActivity(), "版本更新", message.toString(),
                 new TvDialogs.ConfirmListener() {
                     @Override
@@ -720,56 +780,27 @@ public class SettingsFragment extends Fragment {
     }
 
     private void downloadUpdate(final AppUpdate update) {
-        downloading = true;
-        btnUpdateAction.setLabel(R.string.downloading_update);
-        otaProgress.setIndeterminate(update.apkSize <= 0);
-        otaProgress.setProgress(0);
-        otaProgress.setVisibility(View.VISIBLE);
-        setOtaStatus("开始下载…", true);
-        updateHandle = TvBoxApp.get().updates().download(update,
-                new UpdateRepository.DownloadCallback() {
-                    @Override
-                    public void onProgress(long downloaded, long total) {
-                        if (!isAdded() || getView() == null) {
-                            return;
-                        }
-                        if (total > 0) {
-                            int percent = (int) Math.min(100, 100.0 * ((double) downloaded / total));
-                            otaProgress.setIndeterminate(false);
-                            otaProgress.setProgress(percent);
-                            setOtaStatus("下载中 " + percent + "%（"
-                                    + Formatter.formatFileSize(getActivity(), downloaded) + " / "
-                                    + Formatter.formatFileSize(getActivity(), total) + "）", true);
-                        } else {
-                            setOtaStatus("下载中…（"
-                                    + Formatter.formatFileSize(getActivity(), downloaded) + "）", true);
-                        }
-                    }
+        TvBoxApp.get().updateDownload().start(update);
+    }
 
-                    @Override
-                    public void onDone(Result<File> result) {
-                        if (!isAdded() || getView() == null) {
-                            return;
-                        }
-                        downloading = false;
-                        otaProgress.setVisibility(View.GONE);
-                        if (result.isSuccess() && result.data() != null) {
-                            downloadedApk = result.data();
-                            btnUpdateAction.setLabel(R.string.install_update);
-                            setOtaStatus("下载完成，校验通过，等待安装", false);
-                            installApk();
-                            return;
-                        }
-                        btnUpdateAction.setLabel(R.string.check_update);
-                        if (result.isCancelled()) {
-                            setOtaStatus(null, false);
-                        } else {
-                            String message = result.asFailure() != null
-                                    ? result.asFailure().userMessage : "下载失败";
-                            setOtaStatus(message, false);
-                        }
-                    }
-                });
+    private void renderUpdateDownload() {
+        if (!isAdded() || getView() == null || isHidden() || savingApk || updateHandle != null) return;
+        UpdateDownload download = TvBoxApp.get().updateDownload();
+        downloadedApk = download.apk();
+        boolean active = download.isActive();
+        otaProgress.setVisibility(active ? View.VISIBLE : View.GONE);
+        if (active) {
+            int percent = download.percent();
+            otaProgress.setIndeterminate(percent < 0);
+            otaProgress.setProgress(Math.max(0, percent));
+            btnUpdateAction.setLabel(R.string.ota_cancel_download);
+            setOtaStatus(percent < 0 ? getString(R.string.downloading_update)
+                    : getString(R.string.ota_download_progress, percent), true);
+        } else {
+            btnUpdateAction.setLabel(downloadedApk == null ? R.string.check_update : R.string.install_update);
+            setOtaStatus(downloadedApk == null ? download.message()
+                    : getString(R.string.ota_ready_to_install), false);
+        }
     }
 
     private void installApk() {
@@ -787,8 +818,10 @@ public class SettingsFragment extends Fragment {
         try {
             startActivity(updates.buildInstallIntent(downloadedApk));
         } catch (ActivityNotFoundException e) {
+            android.util.Log.w("TVBOX_OTA", "Package installer unavailable", e);
             toast("系统没有可用的安装器");
         } catch (SecurityException e) {
+            android.util.Log.w("TVBOX_OTA", "Package installer access blocked", e);
             toast("系统拒绝安装，请检查安装权限");
         }
     }
@@ -1129,8 +1162,14 @@ public class SettingsFragment extends Fragment {
         }
     }
 
-    @Override
-    public void onStop() {
+    @Override public void onStart() {
+        super.onStart();
+        TvBoxApp.get().updateDownload().addListener(updateProgressListener);
+        renderUpdateDownload();
+    }
+
+    @Override public void onStop() {
+        TvBoxApp.get().updateDownload().removeListener(updateProgressListener);
         if (playbackSettingsDialog != null) playbackSettingsDialog.dismiss();
         closeSourcePicker();
         // Activity 不可见时必须释放配置会话（文档 09 §5）
@@ -1138,31 +1177,28 @@ public class SettingsFragment extends Fragment {
         if (qrDialog != null && qrDialog.isShowing()) {
             qrDialog.dismiss();
         }
-        cancelUpdateWork();
+        cancelUpdateCheck();
         super.onStop();
     }
 
     @Override public void onHiddenChanged(boolean hidden) {
         super.onHiddenChanged(hidden);
         if (hidden && playbackSettingsDialog != null) playbackSettingsDialog.dismiss();
-        if (!hidden && getView() != null) refresh();
+        if (!hidden && getView() != null) {
+            refresh();
+            renderUpdateDownload();
+        }
         if (hidden) {
             closeSourcePicker();
             stopConfigServer();
             if (qrDialog != null && qrDialog.isShowing()) qrDialog.dismiss();
-            cancelUpdateWork();
+            cancelUpdateCheck();
         } else if (pendingStartupUpdate != null) offerStartupUpdate(pendingStartupUpdate);
     }
 
-    private void cancelUpdateWork() {
+    private void cancelUpdateCheck() {
         if (updateHandle != null) updateHandle.cancel();
         updateHandle = null;
-        downloading = false;
-        if (getView() != null) {
-            otaProgress.setVisibility(View.GONE);
-            setOtaStatus(null, false);
-            btnUpdateAction.setLabel(downloadedApk == null ? R.string.check_update : R.string.install_update);
-        }
     }
 
     @Override
@@ -1170,10 +1206,7 @@ public class SettingsFragment extends Fragment {
         if (playbackSettingsDialog != null) playbackSettingsDialog.dismiss();
         closeSourcePicker();
         ++viewGeneration;
-        if (updateHandle != null) {
-            updateHandle.cancel();
-        }
-        downloading = false;
+        cancelUpdateCheck();
         super.onDestroyView();
     }
 }

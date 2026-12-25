@@ -22,6 +22,8 @@ public class VodDto {
     public String vodYear;
     @SerializedName("vod_area")
     public String vodArea;
+    @SerializedName("vod_class")
+    public String vodClass;
     @SerializedName("vod_lang")
     public String vodLang;
     @SerializedName("vod_actor")

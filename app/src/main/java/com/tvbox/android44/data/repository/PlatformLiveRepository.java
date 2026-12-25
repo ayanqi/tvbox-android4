@@ -72,9 +72,9 @@ public class PlatformLiveRepository {
                 }, cb);
     }
 
-    public void rooms(final String site, final String categoryId, final int page,
-                      final Callback<PlatformLiveClient.RoomsPage> cb) {
-        runCached("rooms|" + site + "|" + categoryId + "|" + page,
+    public CancelScope rooms(final String site, final String categoryId, final int page,
+                             final Callback<PlatformLiveClient.RoomsPage> cb) {
+        return runCached("rooms|" + site + "|" + categoryId + "|" + page,
                 new Worker<PlatformLiveClient.RoomsPage>() {
                     @Override
                     public Result<PlatformLiveClient.RoomsPage> work(PlatformLiveClient client, CancelScope scope) {
@@ -123,22 +123,23 @@ public class PlatformLiveRepository {
     }
 
     @SuppressWarnings("unchecked")
-    private <T> void runCached(final String path, final Worker<T> worker, final Callback<T> cb) {
+    private <T> CancelScope runCached(final String path, final Worker<T> worker, final Callback<T> cb) {
         final PlatformLiveClient liveClient = client();
         final String key = liveClient.baseUrl() + "|" + path;
+        final CancelScope scope = new CancelScope();
         synchronized (catalogCache) {
             Object cached = catalogCache.get(key);
             Long at = catalogCacheAt.get(key);
             if (cached != null && at != null
                     && System.currentTimeMillis() - at < CATALOG_TTL_MS) {
-                deliver(cb, new Result.Success<T>((T) cached, "platform", true));
-                return;
+                deliverUnlessCancelled(scope, cb, new Result.Success<T>((T) cached, "platform", true));
+                return scope;
             }
         }
-        final CancelScope scope = new CancelScope();
         executor.submit(new Runnable() {
             @Override
             public void run() {
+                if (scope.isCancelled()) return;
                 Result<T> r = worker.work(liveClient, scope);
                 if (r.isSuccess()) {
                     synchronized (catalogCache) {
@@ -146,9 +147,16 @@ public class PlatformLiveRepository {
                         catalogCacheAt.put(key, System.currentTimeMillis());
                     }
                 }
-                deliver(cb, r);
+                deliverUnlessCancelled(scope, cb, r);
             }
         });
+        return scope;
+    }
+
+    private static <T> void deliverUnlessCancelled(CancelScope scope, Callback<T> callback, Result<T> result) {
+        deliver(value -> {
+            if (!scope.isCancelled()) callback.onResult(value);
+        }, result);
     }
 
     @SuppressWarnings("unchecked")

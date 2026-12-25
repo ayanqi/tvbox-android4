@@ -4,6 +4,7 @@ import com.tvbox.android44.app.TvBoxApp;
 import com.tvbox.android44.common.Result;
 import com.tvbox.android44.data.remote.CancelScope;
 import com.tvbox.android44.domain.model.ApiLine;
+import com.tvbox.android44.domain.model.HomeFilters;
 import com.tvbox.android44.domain.model.PagedMovies;
 import com.tvbox.android44.testutil.AsyncTest;
 import okhttp3.mockwebserver.*;
@@ -55,6 +56,41 @@ public class MovieRepositoryAsyncTest {
         assertEquals(2, result.get().data().movies.size());
         assertEquals(3, server.getRequestCount());
         assertFalse(repo.isCoolingDown(api, System.currentTimeMillis()));
+    }
+
+    @Test public void filtersAreEncodedOnEveryPageAndKeepAnIndependentCache() throws Exception {
+        String supported = "https://api.ffzyapi.com/api.php/provide/vod/";
+        assertEquals(HomeFilters.YEAR | HomeFilters.AREA | HomeFilters.GENRE,
+                HomeFilters.supportedBy(new ApiLine("video", "Video", supported, false)));
+        assertEquals(0, HomeFilters.supportedBy(new ApiLine("video", "Video",
+                Arrays.asList(supported, api.baseUrl), false)));
+        HomeFilters selected = new HomeFilters("2025", "中国大陆", "剧情 & 冒险");
+        server.enqueue(new MockResponse().setBody(body("1")));
+        server.enqueue(new MockResponse().setBody(body("2")));
+        server.enqueue(new MockResponse().setBody(body("3")));
+        for (int page : new int[]{1, 2}) {
+            CountDownLatch done = new CountDownLatch(1);
+            repo.fetchByCategories(api, Arrays.asList("7"), page, selected, value -> done.countDown());
+            AsyncTest.await(done);
+            okhttp3.HttpUrl url = server.takeRequest(1, TimeUnit.SECONDS).getRequestUrl();
+            assertEquals(String.valueOf(page), url.queryParameter("pg"));
+            assertEquals("7", url.queryParameter("t"));
+            assertEquals("2025", url.queryParameter("year"));
+            assertEquals("中国大陆", url.queryParameter("area"));
+            assertEquals("剧情 & 冒险", url.queryParameter("class"));
+        }
+        CountDownLatch unfiltered = new CountDownLatch(1);
+        AtomicReference<Result<PagedMovies>> result = new AtomicReference<>();
+        repo.fetchByCategory(api, "7", 1, value -> {
+            result.set(value);
+            unfiltered.countDown();
+        });
+        AsyncTest.await(unfiltered);
+        assertEquals("3", result.get().data().movies.get(0).id);
+        okhttp3.HttpUrl url = server.takeRequest(1, TimeUnit.SECONDS).getRequestUrl();
+        assertNull(url.queryParameter("year"));
+        assertNull(url.queryParameter("area"));
+        assertNull(url.queryParameter("class"));
     }
 
     @Test public void cancellingOneSubscriberKeepsSharedRequestForOtherCaller() throws Exception {

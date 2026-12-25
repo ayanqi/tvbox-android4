@@ -12,6 +12,7 @@ import com.tvbox.android44.data.remote.MacCmsClient;
 import com.tvbox.android44.data.remote.MacCmsMapper;
 import com.tvbox.android44.data.remote.dto.VodResponseDto;
 import com.tvbox.android44.domain.model.ApiLine;
+import com.tvbox.android44.domain.model.HomeFilters;
 import com.tvbox.android44.domain.model.Category;
 import com.tvbox.android44.domain.model.Movie;
 import com.tvbox.android44.domain.model.PagedMovies;
@@ -150,13 +151,19 @@ public class MovieRepository {
      */
     public Request fetchByCategories(ApiLine apiLine, List<String> typeIds, int page,
                                      Callback<PagedMovies> cb) {
+        return fetchByCategories(apiLine, typeIds, page, HomeFilters.NONE, cb);
+    }
+
+    public Request fetchByCategories(ApiLine apiLine, List<String> typeIds, int page,
+                                     HomeFilters filters, Callback<PagedMovies> cb) {
         String key = "cat|" + apiLine.requestKey() + "|" + typeKey(typeIds) + "|" + page;
-        return submitList(key, apiLine, page, typeIds, cb);
+        if (filters != HomeFilters.NONE) key += "|" + filters.requestKey();
+        return submitList(key, apiLine, page, typeIds, filters, false, cb);
     }
 
     public Request fetchHomepageBackup(ApiLine apiLine, Callback<PagedMovies> cb) {
         String key = "cat|" + apiLine.requestKey() + "|" + typeKey(null) + "|1";
-        return submitList(key, apiLine, 1, null, true, cb);
+        return submitList(key, apiLine, 1, null, HomeFilters.NONE, true, cb);
     }
 
     /** Resolve a listing title on the selected source before opening its detail screen. */
@@ -218,10 +225,14 @@ public class MovieRepository {
     }
 
     public Request fetchDetail(ApiLine apiLine, String movieId, Callback<Movie> cb) {
+        return fetchDetail(apiLine, movieId, false, cb);
+    }
+
+    public Request fetchDetail(ApiLine apiLine, String movieId, boolean refresh, Callback<Movie> cb) {
         String key = "detail|" + apiLine.requestKey() + "|" + movieId;
         CacheEntry<Movie> cached = detailCache.get(key);
         long now = System.currentTimeMillis();
-        if (cached != null && now - cached.at <= AppConstants.DETAIL_CACHE_TTL_MS) {
+        if (!refresh && cached != null && now - cached.at <= AppConstants.DETAIL_CACHE_TTL_MS) {
             final Result<Movie> r = new Result.Success<Movie>(cached.value, apiLine.id, true);
             Request noop = new Request();
             deliverMain(noop, cb, r);
@@ -282,11 +293,12 @@ public class MovieRepository {
 
     private Request submitList(final String key, final ApiLine apiLine, final int page,
                                final List<String> typeIds, final Callback<PagedMovies> cb) {
-        return submitList(key, apiLine, page, typeIds, false, cb);
+        return submitList(key, apiLine, page, typeIds, HomeFilters.NONE, false, cb);
     }
 
     private Request submitList(final String key, final ApiLine apiLine, final int page,
-                               final List<String> typeIds, final boolean backupProbe, final Callback<PagedMovies> cb) {
+                               final List<String> typeIds, final HomeFilters filters,
+                               final boolean backupProbe, final Callback<PagedMovies> cb) {
         CacheEntry<PagedMovies> cached = listCache.get(key);
         long now = System.currentTimeMillis();
         boolean firstUnfilteredPage = page == 1 && (typeIds == null || typeIds.isEmpty());
@@ -302,7 +314,7 @@ public class MovieRepository {
             @Override
             public Result<PagedMovies> work(CancelScope scope) {
                 try {
-                    PagedMovies mapped = fetchMappedPage(apiLine, page, typeIds, timeoutMs, scope);
+                    PagedMovies mapped = fetchMappedPage(apiLine, page, typeIds, filters, timeoutMs, scope);
                     listCache.put(key, new CacheEntry<PagedMovies>(mapped, System.currentTimeMillis()));
                     clearCooldown(apiLine);
                     return new Result.Success<PagedMovies>(mapped, apiLine.id, false);
@@ -324,17 +336,14 @@ public class MovieRepository {
 
     private PagedMovies fetchMappedPage(final ApiLine apiLine, final int page,
                                         final List<String> typeIds,
+                                        final HomeFilters filters,
                                         final long timeoutMs,
                                         final CancelScope scope) throws IOException {
         if (typeIds == null || typeIds.isEmpty()) {
-            VodResponseDto dto = client.queryPage(apiLine, page, null,
-                    timeoutMs, scope);
-            return MacCmsMapper.toPagedMovies(apiLine, dto);
+            return fetchMappedCategory(apiLine, page, null, filters, timeoutMs, scope);
         }
         if (typeIds.size() == 1) {
-            VodResponseDto dto = client.queryPage(apiLine, page, typeIds.get(0),
-                    timeoutMs, scope);
-            return MacCmsMapper.toPagedMovies(apiLine, dto);
+            return fetchMappedCategory(apiLine, page, typeIds.get(0), filters, timeoutMs, scope);
         }
 
         List<Callable<PagedMovies>> jobs = new ArrayList<Callable<PagedMovies>>();
@@ -342,9 +351,7 @@ public class MovieRepository {
             jobs.add(new Callable<PagedMovies>() {
                 @Override
                 public PagedMovies call() throws Exception {
-                    VodResponseDto dto = client.queryPage(apiLine, page, typeId,
-                            timeoutMs, scope);
-                    return MacCmsMapper.toPagedMovies(apiLine, dto);
+                    return fetchMappedCategory(apiLine, page, typeId, filters, timeoutMs, scope);
                 }
             });
         }
@@ -384,6 +391,15 @@ public class MovieRepository {
                     ? new IOException("category aggregation timeout") : lastFailure;
         }
         return mergePages(apiLine, page, pages);
+    }
+
+    private PagedMovies fetchMappedCategory(ApiLine source, int page, String typeId,
+                                            HomeFilters filters, long timeoutMs,
+                                            CancelScope scope) throws IOException {
+        VodResponseDto dto = filters == HomeFilters.NONE
+                ? client.queryPage(source, page, typeId, timeoutMs, scope)
+                : client.queryPage(source, page, typeId, filters, timeoutMs, scope);
+        return MacCmsMapper.toPagedMovies(source, dto);
     }
 
     static PagedMovies mergePages(ApiLine apiLine, int page,

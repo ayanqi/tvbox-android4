@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:layout_marginBottom="8dp" android:orientation="horizontal" android:gravity="center_vertical"
+    android:padding="9dp" android:background="@drawable/bg_settings_group">
+    <ImageView android:id="@+id/cache_poster" android:layout_width="84dp" android:layout_height="72dp"
+        android:layout_marginRight="10dp" android:scaleType="centerCrop" android:importantForAccessibility="no"/>
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:orientation="vertical" android:layout_marginRight="8dp">
+        <TextView android:id="@+id/cache_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="@color/text_primary" android:textSize="17sp" android:textStyle="bold"
+            android:maxLines="2" android:ellipsize="end"/>
+        <TextView android:id="@+id/cache_state" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="@color/accent" android:textSize="14sp"/>
+        <ProgressBar android:id="@+id/cache_progress" android:layout_width="match_parent" android:layout_height="5dp"
+            style="?android:attr/progressBarStyleHorizontal" android:max="100"
+            android:layout_marginTop="4dp" android:progressDrawable="@drawable/progress_accent"/>
+        <TextView android:id="@+id/cache_size" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" android:textSize="13sp" android:textColor="@color/text_secondary"/>
+    </LinearLayout>
+    <TextView android:id="@+id/cache_task_action" style="@style/Widget.Tv.Pill"
+        android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginRight="6dp"/>
+    <TextView android:id="@+id/cache_task_delete" style="@style/Widget.Tv.Pill"
+        android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/cache_delete"/>
+</LinearLayout>

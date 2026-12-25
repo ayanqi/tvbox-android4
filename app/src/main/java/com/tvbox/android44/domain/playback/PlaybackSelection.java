@@ -27,13 +27,19 @@ public final class PlaybackSelection {
 
     public static PlaybackSelection resume(Movie movie, WatchHistoryItem saved,
                                             List<String> triedLines, boolean applyEndPolicy) {
+        return resume(movie, saved, triedLines, applyEndPolicy, true);
+    }
+
+    public static PlaybackSelection resume(Movie movie, WatchHistoryItem saved, List<String> triedLines,
+                                            boolean applyEndPolicy, boolean allowOtherLines) {
         PlaySource selected = null;
         int index = -1;
         boolean matchesLineName = false;
         for (PlaySource source : movie.playSources) {
             if (triedLines.contains(source.lineId)) continue;
-            int candidate = matchingResumeEpisode(source, saved);
             boolean original = source.lineId.equals(saved.lineId);
+            if (!allowOtherLines && !original) continue;
+            int candidate = matchingResumeEpisode(source, saved);
             // Some old records only identify an episode by its index on the original line.
             if (candidate < 0 && original && blank(saved.episodeTitle)
                     && blank(saved.episodeUrl) && saved.episodeIndex >= 0

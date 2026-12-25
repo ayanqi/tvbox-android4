@@ -6,6 +6,7 @@ import android.os.SystemClock;
 import android.util.SparseBooleanArray;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -34,6 +35,7 @@ import com.tvbox.android44.feature.platformlive.PlatformLiveActivity;
 import com.tvbox.android44.feature.recommend.RecommendFragment;
 import com.tvbox.android44.feature.search.SearchFragment;
 import com.tvbox.android44.feature.settings.SettingsFragment;
+import com.tvbox.android44.feature.settings.UpdateDownloadService;
 import com.tvbox.android44.feature.settings.HomeSourcePicker;
 
 import java.util.HashMap;
@@ -68,11 +70,19 @@ public class MainActivity extends BaseActivity {
     private HomeSourcePicker onboardingPicker;
     private boolean catalogCheckedForOnboarding;
     private boolean foreground;
+    private View navigation;
+    private ViewGroup navigationParent;
+    private ViewGroup.LayoutParams navigationParams;
+    private int navigationSidePadding;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        navigation = findViewById(R.id.nav_bar);
+        navigationParent = (ViewGroup) navigation.getParent();
+        navigationParams = navigation.getLayoutParams();
+        navigationSidePadding = navigation.getPaddingLeft();
 
         bindNav(R.id.nav_history, Tab.HISTORY);
         bindNav(R.id.nav_search, Tab.SEARCH);
@@ -80,12 +90,7 @@ public class MainActivity extends BaseActivity {
         bindNav(R.id.nav_live_tv, Tab.LIVE_TV);
         bindNav(R.id.nav_platform_live, Tab.PLATFORM_LIVE);
         bindNav(R.id.nav_settings, Tab.SETTINGS);
-        decorateNav(R.id.nav_history, R.string.nav_history, R.drawable.tv_ic_history, "1");
-        decorateNav(R.id.nav_search, R.string.nav_search, R.drawable.tv_ic_search, "2");
-        decorateNav(R.id.nav_recommend, R.string.nav_recommend, R.drawable.tv_ic_recommend, "3");
-        decorateNav(R.id.nav_live_tv, R.string.nav_live_tv, R.drawable.tv_ic_tv, "4");
-        decorateNav(R.id.nav_platform_live, R.string.nav_platform_live, R.drawable.tv_ic_play, "5");
-        decorateNav(R.id.nav_settings, R.string.nav_settings, R.drawable.tv_ic_settings, "6");
+        refreshShortcutHints();
         TextView logo = findViewById(R.id.nav_logo);
         logo.setCompoundDrawables(TvUi.icon(this, R.drawable.tv_ic_play, R.color.chip_selected_text, 24), null, null, null);
         getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener(
@@ -110,9 +115,21 @@ public class MainActivity extends BaseActivity {
             } catch (IllegalArgumentException ignored) {
             }
         }
-        selectTab(restore, false);
+        if (UpdateDownloadService.OPEN_UPDATE.equals(getIntent().getAction())) {
+            restore = Tab.SETTINGS;
+            selectTab(restore, false, R.id.settings_update_action);
+        } else {
+            selectTab(restore, false);
+        }
         searchFromRecommend = restore == Tab.SEARCH && savedInstanceState != null
                 && savedInstanceState.getBoolean(STATE_SEARCH_FROM_RECOMMEND);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (UpdateDownloadService.OPEN_UPDATE.equals(intent.getAction())) {
+            selectTab(Tab.SETTINGS, false, R.id.settings_update_action);
+        }
     }
 
     @Override protected void onStart() {
@@ -163,6 +180,7 @@ public class MainActivity extends BaseActivity {
                 || isFinishing() || isActivityDestroyed()) return;
         AppUpdate update = deferredStartupUpdate;
         deferredStartupUpdate = null;
+        if (TvBoxApp.get().updateDownload().isActive() || TvBoxApp.get().updateDownload().apk() != null) return;
         startupPrompt = TvDialogs.confirm(this, getString(R.string.update_available_title),
                 getString(R.string.startup_update_message, update.versionName), () -> {
                     selectTab(Tab.SETTINGS, false);
@@ -255,7 +273,7 @@ public class MainActivity extends BaseActivity {
         lastBackAt = 0;
         if (tab != Tab.HOME) closeOnboardingPicker();
         current = tab;
-        if (tab != Tab.HOME) setHomeNavigationCollapsed(false);
+        if (tab != Tab.HOME) restoreMainNavigation();
         if (tab == Tab.HOME && fromUser && BuildConfig.SOURCE_CATALOG_SYNC) {
             TvBoxApp.get().sourceCatalog().checkForUpdates();
         }
@@ -321,21 +339,51 @@ public class MainActivity extends BaseActivity {
     }
 
     private void decorateNav(int id, int label, int icon, String shortcut) {
-        TextView button = findViewById(id);
-        TvUi.shortcut(button, getText(label), shortcut);
+        TextView button = navigation.findViewById(id);
+        if (TvBoxApp.get().settings().showShortcutHints()) {
+            TvUi.shortcut(button, getText(label), shortcut);
+        } else {
+            button.setText(label);
+        }
         TvUi.leadingIcon(button, icon);
     }
 
-    public void setHomeNavigationCollapsed(boolean collapsed) {
-        View navigation = findViewById(R.id.nav_bar);
-        navigation.setVisibility(current == Tab.HOME && collapsed ? View.GONE : View.VISIBLE);
+    public void refreshShortcutHints() {
+        decorateNav(R.id.nav_history, R.string.nav_history, R.drawable.tv_ic_history, "1");
+        decorateNav(R.id.nav_search, R.string.nav_search, R.drawable.tv_ic_search, "2");
+        decorateNav(R.id.nav_recommend, R.string.nav_recommend, R.drawable.tv_ic_recommend, "3");
+        decorateNav(R.id.nav_live_tv, R.string.nav_live_tv, R.drawable.tv_ic_tv, "4");
+        decorateNav(R.id.nav_platform_live, R.string.nav_platform_live, R.drawable.tv_ic_play, "5");
+        decorateNav(R.id.nav_settings, R.string.nav_settings, R.drawable.tv_ic_settings, "6");
+    }
+
+    public void attachHomeNavigation(ViewGroup host) {
+        if (current != Tab.HOME || navigation.getParent() == host) return;
+        moveNavigation(host, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT), 0);
+    }
+
+    public void releaseHomeNavigation(ViewGroup host) {
+        if (navigation.getParent() == host) restoreMainNavigation();
+    }
+
+    private void restoreMainNavigation() {
+        if (navigation.getParent() != navigationParent) {
+            moveNavigation(navigationParent, navigationParams, navigationSidePadding);
+        }
+    }
+
+    private void moveNavigation(ViewGroup parent, ViewGroup.LayoutParams params, int sidePadding) {
+        ((ViewGroup) navigation.getParent()).removeView(navigation);
+        navigation.setPadding(sidePadding, navigation.getPaddingTop(), sidePadding, navigation.getPaddingBottom());
+        parent.addView(navigation, 0, params);
     }
 
     private void updateNavHighlight(Tab tab) {
         int[] ids = {R.id.nav_history, R.id.nav_search, R.id.nav_recommend,
                 R.id.nav_settings};
         for (int id : ids) {
-            TextView tv = findViewById(id);
+            TextView tv = navigation.findViewById(id);
             boolean selected = tv.getTag() == tab;
             tv.setSelected(selected);
             tv.setTextColor(selected ? getResources().getColor(R.color.accent)
@@ -395,7 +443,7 @@ public class MainActivity extends BaseActivity {
             }
         }
         Fragment shown = fragments.get(current);
-        if (shown instanceof HomeFragment && ((HomeFragment) shown).handleCollapsedHeaderUp(event, focused)) {
+        if (shown instanceof HomeFragment && ((HomeFragment) shown).handleDirectionKey(event, focused)) {
             return true;
         }
         if (shown instanceof SettingsFragment && ((SettingsFragment) shown).handleDirectionKey(event, focused)) {

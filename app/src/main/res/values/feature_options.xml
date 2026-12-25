@@ -1,0 +1,38 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_decoder_mode">视频解码方式</string>
+    <string name="settings_decoder_auto">自动</string>
+    <string name="settings_decoder_hardware">优先硬解</string>
+    <string name="settings_decoder_software">优先软解</string>
+    <string name="settings_playback_clock">点播右上角时钟</string>
+    <string name="settings_playback_progress">点播底部进度线</string>
+    <string name="settings_shortcut_hints">数字快捷键提示</string>
+    <string name="settings_douban_hot">豆瓣热播</string>
+    <string name="platform_room_search">搜索房间</string>
+    <string name="platform_room_search_active">搜索房间 · %1$s</string>
+    <string name="platform_room_search_hint">主播名或房间标题</string>
+    <string name="platform_room_search_next">继续搜索后续页</string>
+    <string name="platform_room_no_results">未找到匹配的房间</string>
+    <string name="platform_favorites">收藏</string>
+    <string name="platform_back_to_catalog">返回分类</string>
+    <string name="platform_favorites_empty">还没有收藏的房间</string>
+    <string name="platform_favorite_add">收藏房间</string>
+    <string name="platform_favorite_remove">取消收藏</string>
+    <string name="platform_room_search_clear">清空搜索</string>
+    <string name="home_filters">筛选</string>
+    <string name="home_filters_active">筛选（%1$d）</string>
+    <string name="home_filters_all">不限</string>
+    <string name="home_filters_clear">清空筛选</string>
+    <string name="home_filter_genre">类型</string>
+    <string name="home_filter_area">板块</string>
+    <string name="home_filter_year">年份</string>
+    <string name="home_filter_value">%1$s · %2$s</string>
+    <string name="ota_cancel_download">取消下载</string>
+    <string name="ota_download_cancelled">已取消下载</string>
+    <string name="ota_download_failed">下载失败，请重试</string>
+    <string name="ota_cancel_download_question">要取消正在进行的更新下载吗？</string>
+    <string name="ota_confirm_download">下载完成后可在设置中安装或保存安装包。</string>
+    <string name="ota_download_progress">下载更新中 %1$d%%</string>
+    <string name="ota_ready_to_install">下载完成，校验通过，等待安装</string>
+    <string name="ota_background_unavailable">设备未能启动后台下载，请重试。</string>
+</resources>

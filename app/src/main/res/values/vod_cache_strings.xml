@@ -1,0 +1,37 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cache_manager">缓存管理</string>
+    <string name="cache_movie">缓存</string>
+    <string name="cache_current">缓存当前集</string>
+    <string name="cache_playback_speed">播放倍速</string>
+    <string name="cache_download_now">立即下载</string>
+    <string name="cache_select_episodes">选择要缓存的剧集</string>
+    <string name="cache_select_all">全选</string>
+    <string name="cache_confirm">确认缓存</string>
+    <string name="cache_choose_episode">请至少选择一集</string>
+    <string name="cache_added">已添加缓存任务</string>
+    <string name="cache_no_address">当前线路没有可缓存的地址</string>
+    <string name="cache_queue">等待下载</string>
+    <string name="cache_downloading">缓存中</string>
+    <string name="cache_paused">已暂停</string>
+    <string name="cache_complete">已完成</string>
+    <string name="cache_failed">失败</string>
+    <string name="cache_removing">正在删除</string>
+    <string name="cache_all">全部</string>
+    <string name="cache_filter_count">%1$s %2$d</string>
+    <string name="cache_used">已使用 %1$s / %2$s</string>
+    <string name="cache_limit">缓存空间上限</string>
+    <string name="cache_wifi">仅 Wi-Fi / 有线网络下载</string>
+    <string name="cache_pause">暂停</string>
+    <string name="cache_resume">继续</string>
+    <string name="cache_retry">重试</string>
+    <string name="cache_delete">删除</string>
+    <string name="cache_delete_title">删除缓存</string>
+    <string name="cache_delete_message">删除此剧集的本地缓存？观看历史仍会保留。</string>
+    <string name="cache_play">播放</string>
+    <string name="cache_empty">暂无缓存任务</string>
+    <string name="cache_size_progress">%1$s / %2$s</string>
+    <string name="cache_status_progress">%1$s · %2$d%%</string>
+    <string name="cache_episode_badge">%1$s ✓</string>
+    <string name="cache_offline_hint">正在播放已缓存视频</string>
+</resources>

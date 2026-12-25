@@ -1,52 +1,16 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
-<com.tvbox.android44.common.StateLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/detail_state" android:layout_width="match_parent" android:layout_height="match_parent">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
-        android:paddingLeft="@dimen/tv_page_gutter" android:paddingRight="@dimen/tv_page_gutter"
-        android:paddingTop="@dimen/tv_page_top" android:paddingBottom="9dp">
-        <TextView android:id="@+id/detail_back" android:layout_width="wrap_content" android:layout_height="wrap_content" style="@style/Widget.Tv.Pill" android:text="@string/source_picker_back"/>
-        <FrameLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp"
-            android:background="@drawable/bg_settings_group">
-            <FrameLayout android:layout_width="@dimen/tv_detail_art_width" android:layout_height="@dimen/tv_detail_art_height"
-                android:layout_gravity="right" android:foreground="@drawable/bg_tv_detail_fade">
-                <ImageView android:id="@+id/detail_poster" android:layout_width="match_parent" android:layout_height="match_parent"
-                    android:scaleType="centerCrop" android:importantForAccessibility="no" />
-            </FrameLayout>
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
-                android:paddingLeft="17dp" android:paddingRight="14dp" android:paddingTop="10dp" android:paddingBottom="10dp">
-                <TextView android:id="@+id/detail_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="29sp" android:textStyle="bold"
-                    android:textColor="@color/text_primary" android:maxLines="1" android:ellipsize="end"/>
-                <TextView android:id="@+id/detail_meta" android:layout_width="match_parent" android:layout_height="wrap_content" style="@style/Widget.Tv.Metadata" android:layout_marginTop="3dp"/>
-                <TextView android:id="@+id/detail_remarks" android:layout_width="wrap_content" android:layout_height="wrap_content" style="@style/Widget.Tv.Metadata" android:textColor="@color/accent"
-                    android:layout_marginTop="5dp" android:paddingLeft="8dp" android:paddingRight="8dp" android:background="@drawable/bg_tv_badge"
-                    android:visibility="gone"/>
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:layout_marginTop="6dp">
-                    <TextView android:id="@+id/detail_play" android:layout_width="wrap_content" android:layout_height="wrap_content" style="@style/Widget.Tv.Primary" android:drawablePadding="6dp"
-                        android:text="@string/tv_play_now"/>
-                    <TextView android:id="@+id/detail_continue" android:layout_width="wrap_content" android:layout_height="wrap_content" style="@style/Widget.Tv.Pill" android:layout_marginLeft="8dp"
-                        android:text="@string/continue_playback" android:visibility="gone"/>
-                </LinearLayout>
-            </LinearLayout>
-        </FrameLayout>
-        <TextView android:id="@+id/detail_cast" android:layout_width="match_parent" android:layout_height="wrap_content" style="@style/Widget.Tv.Metadata" android:layout_marginTop="6dp"/>
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
-            <TextView android:id="@+id/detail_desc" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" style="@style/Widget.Tv.Metadata"
-                android:textSize="14sp" android:maxLines="2"/>
-            <TextView android:id="@+id/detail_description_button" android:layout_width="wrap_content" android:layout_height="wrap_content" style="@style/Widget.Tv.Pill" android:layout_marginLeft="6dp"
-                android:text="@string/detail_description_expand" android:visibility="gone"/>
-        </LinearLayout>
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" style="@style/Widget.Tv.Metadata" android:text="@string/tv_line_label" android:layout_marginRight="8dp"/>
-            <androidx.recyclerview.widget.RecyclerView android:id="@+id/detail_lines" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:scrollbars="none"/>
-        </LinearLayout>
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:layout_marginTop="5dp">
-            <TextView android:id="@+id/detail_episode_title" android:layout_width="wrap_content" android:layout_height="wrap_content" style="@style/Widget.Tv.SectionHeading"
-                android:text="@string/tv_show_all_episodes"/>
-            <TextView android:id="@+id/detail_status" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginLeft="12dp"
-                style="@style/Widget.Tv.Metadata" android:textColor="@color/accent" android:visibility="gone"/>
-            <TextView android:id="@+id/detail_episode_current" android:layout_width="wrap_content" android:layout_height="wrap_content" style="@style/Widget.Tv.Metadata"
-                android:layout_marginLeft="8dp"/>
-        </LinearLayout>
-        <androidx.recyclerview.widget.RecyclerView android:id="@+id/detail_episodes" android:layout_width="match_parent" android:layout_height="0dp" android:layout_marginTop="3dp"
-            android:layout_weight="1" android:scrollbars="vertical"/>
-    </LinearLayout>
+<com.tvbox.android44.common.StateLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/detail_state"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/detail_episodes"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipToPadding="false"
+        android:paddingLeft="@dimen/tv_page_gutter"
+        android:paddingRight="@dimen/tv_page_gutter"
+        android:paddingBottom="9dp"
+        android:scrollbars="vertical" />
 </com.tvbox.android44.common.StateLayout>

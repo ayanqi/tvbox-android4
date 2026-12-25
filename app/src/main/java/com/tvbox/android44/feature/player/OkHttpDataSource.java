@@ -86,8 +86,6 @@ public final class OkHttpDataSource extends BaseDataSource implements HttpDataSo
     private long bytesToRead;
     private long bytesRead;
 
-    private static final byte[] SKIP_BUFFER = new byte[4096];
-
     OkHttpDataSource(okhttp3.Call.Factory callFactory, String userAgent,
                      Map<String, String> defaultRequestProperties) {
         super(/* isNetwork= */ true);
@@ -192,13 +190,37 @@ public final class OkHttpDataSource extends BaseDataSource implements HttpDataSo
             // 放行，由 ExoPlayer 按扩展名/内容嗅探处理
         }
         long contentLength = response.body() == null ? 0 : response.body().contentLength();
+        // A 206 response's Content-Length already excludes the requested offset.
+        // Some older video servers ignore Range and send the whole file with HTTP 200.
+        long bytesToSkip = code == 200 ? dataSpec.position : 0;
+        if (code == 206 && dataSpec.position > 0) {
+            String range = response.header("Content-Range", "");
+            if (!range.startsWith("bytes " + dataSpec.position + "-")) {
+                closeConnection();
+                throw new HttpDataSource.HttpDataSourceException(new IOException("Unexpected Content-Range"),
+                        dataSpec, HttpDataSourceException.TYPE_OPEN);
+            }
+        }
+        try {
+            byte[] skipBuffer = bytesToSkip > 0 ? new byte[8192] : null;
+            long remaining = bytesToSkip;
+            while (remaining > 0) {
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+                int read = responseStream.read(skipBuffer, 0, (int) Math.min(remaining, skipBuffer.length));
+                if (read < 0) throw new IOException("Range exceeds response length");
+                remaining -= read;
+            }
+        } catch (IOException error) {
+            closeConnection();
+            throw new HttpDataSource.HttpDataSourceException(error, dataSpec, HttpDataSourceException.TYPE_OPEN);
+        }
         if (dataSpec.length != C.LENGTH_UNSET) {
             bytesToRead = dataSpec.length;
         } else {
             long contentLengthFromHeader =
                     (code == 200 || code == 206) ? contentLength : C.LENGTH_UNSET;
             bytesToRead = contentLengthFromHeader == C.LENGTH_UNSET
-                    ? C.LENGTH_UNSET : Math.max(contentLengthFromHeader - dataSpec.position, 0);
+                    ? C.LENGTH_UNSET : Math.max(contentLengthFromHeader - bytesToSkip, 0);
         }
         opened = true;
         transferStarted(dataSpec);

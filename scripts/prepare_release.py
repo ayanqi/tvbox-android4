@@ -52,9 +52,11 @@ def main():
     signing_mode = parser.add_mutually_exclusive_group()
     signing_mode.add_argument('--allow-debug-signing', action='store_true', help='For local/CI validation only')
     signing_mode.add_argument('--allow-legacy-debug-upgrade', action='store_true',
-                             help='Explicitly reuse a previously published debug certificate; requires the same certificate and a higher version')
+                             help='Explicitly reuse a previously published debug certificate; requires the same certificate')
     parser.add_argument('--previous-apk', type=Path, help='Previously published APK; checks version and signing continuity')
     parser.add_argument('--allow-certificate-change', action='store_true', help='Explicit signing migration; old installations cannot upgrade in place')
+    parser.add_argument('--allow-same-version-code', action='store_true',
+                        help='Publish a manual-only update with the same version code as the previous APK')
     args = parser.parse_args()
     apk = args.apk.resolve(strict=True)
     for name, value in [('apk-url', args.apk_url), ('apk-fallback-url', args.apk_fallback_url)]:
@@ -81,11 +83,15 @@ def main():
             raise ValueError('沿用原调试证书不能同时允许签名迁移')
     if args.allow_certificate_change and not args.previous_apk:
         raise ValueError('签名迁移必须提供 --previous-apk，核对原版本后才能明确记录升级限制')
+    if args.allow_same_version_code and not args.previous_apk:
+        raise ValueError('同版本码发布必须提供 --previous-apk')
     previous = inspect_apk(args.previous_apk.resolve(strict=True), tools_dir) if args.previous_apk else None
     can_upgrade = previous is not None and previous['certificateSha256'] == current['certificateSha256']
     if previous:
-        if code <= previous['versionCode']:
+        if code < previous['versionCode'] or (code == previous['versionCode'] and not args.allow_same_version_code):
             raise ValueError('新 APK 的版本码必须大于上一版')
+        if args.allow_same_version_code and code != previous['versionCode']:
+            raise ValueError('同版本码发布必须与上一版版本码一致')
         if args.allow_legacy_debug_upgrade and not can_upgrade:
             raise ValueError('签名证书与上一版不同；沿用原证书模式不允许更换证书，无法覆盖升级')
         if not can_upgrade and not args.allow_certificate_change:
@@ -108,7 +114,8 @@ def main():
     if previous:
         metadata.update(previousVersionCode=previous['versionCode'],
                         previousCertificateSha256=previous['certificateSha256'],
-                        canUpgradePreviousInstallation=can_upgrade)
+                        canUpgradePreviousInstallation=can_upgrade,
+                        triggersPreviousVersionOta=code > previous['versionCode'])
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
     target = output / apk.name
@@ -130,6 +137,7 @@ def main():
     print('签名类型：' + signing_description)
     if previous:
         print('旧版升级：' + ('同证书，可覆盖安装' if can_upgrade else '证书变更，不能覆盖旧版；重新安装前须备份设置与历史'))
+        print('旧版 OTA 提示：' + ('会触发' if code > previous['versionCode'] else '同版本码，不触发'))
     print('已生成 APK、update.json、apk-info.json、signature.txt、SHA256SUMS；尚未发布')
 
 

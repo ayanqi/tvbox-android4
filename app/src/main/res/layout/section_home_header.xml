@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/home_browse_header"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+    <FrameLayout android:id="@+id/home_navigation_host"
+        android:layout_width="match_parent" android:layout_height="wrap_content"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="5dp" android:gravity="center_vertical">
+        <androidx.recyclerview.widget.RecyclerView android:id="@+id/home_tabs" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:scrollbars="none"/>
+        <TextView android:id="@+id/home_filters" style="@style/Widget.Tv.Chip"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/home_filters" android:visibility="gone" />
+        <TextView android:id="@+id/home_source_stats" android:layout_width="wrap_content" android:layout_height="wrap_content" style="@style/Widget.Tv.Metadata"
+            android:layout_marginLeft="8dp" android:maxWidth="228dp"/>
+    </LinearLayout>
+    <androidx.recyclerview.widget.RecyclerView android:id="@+id/home_sub_tabs" android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none" android:clipToPadding="false" />
+    <include layout="@layout/section_home_continue" />
+    <TextView android:id="@+id/home_status" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:layout_marginBottom="4dp"
+        android:textColor="@color/text_secondary" android:textSize="13sp" android:visibility="gone" />
+    <TextView android:id="@+id/home_section_title" android:layout_width="match_parent" android:layout_height="wrap_content" style="@style/Widget.Tv.SectionHeading"
+        android:layout_marginTop="5dp" android:layout_marginBottom="4dp" android:text="@string/tv_home_latest" />
+</LinearLayout>

@@ -187,6 +187,30 @@ public class PlayerFlowTest {
     }
 
     @Test @Config(sdk = {16, 19, 23, 28})
+    public void hiddenControllerShowsPlaybackOverlaysAndNumericKeysWorkWithoutLabels() throws Exception {
+        app.settings().setShowShortcutHints(false);
+        TestPlayerActivity screen = player();
+        FakePlayer playback = screen.current();
+        playback.state(Player.STATE_READY);
+        playback.position = playback.duration / 4;
+        PlayerControllerView controls = ReflectionHelpers.getField(screen, "controller");
+        android.widget.TextView clock = screen.findViewById(R.id.player_clock);
+        android.widget.ProgressBar line = screen.findViewById(R.id.player_full_width_progress);
+        controls.hide();
+        assertEquals(View.VISIBLE, clock.getVisibility());
+        assertFalse(clock.getText().toString().isEmpty());
+        assertEquals(View.VISIBLE, line.getVisibility());
+        assertEquals(250, line.getProgress());
+        controls.show();
+        assertEquals(View.GONE, clock.getVisibility());
+        assertEquals(View.GONE, line.getVisibility());
+        android.widget.TextView next = screen.findViewById(R.id.player_next);
+        assertEquals(screen.getString(R.string.next_episode), next.getText().toString());
+        press(screen, KeyEvent.KEYCODE_3);
+        assertEquals(1, (int) ReflectionHelpers.getField(screen, "episodeIndex"));
+    }
+
+    @Test @Config(sdk = {16, 19, 23, 28})
     public void directionsReachEveryButtonWithoutSeekingOrPausing() throws Exception {
         TestPlayerActivity player = player(); FakePlayer first = player.current();
         first.state(Player.STATE_READY); first.position = 20000;
@@ -417,9 +441,11 @@ public class PlayerFlowTest {
                 new Intent(app, DetailActivity.class).putExtra(DetailActivity.EXTRA_API_ID, "local")
                         .putExtra(DetailActivity.EXTRA_MOVIE_ID, "1")).create().start().resume().visible();
         screens.add(screen);
+        await(() -> ReflectionHelpers.getField(screen.get(), "movie") != null);
+        layoutDetail(screen.get(), 960, 540);
         View button = screen.get().findViewById(R.id.detail_description_button);
         TextView description = screen.get().findViewById(R.id.detail_desc);
-        await(() -> button.getVisibility() == View.VISIBLE);
+        assertEquals(View.VISIBLE, button.getVisibility());
         assertTrue(button.requestFocus());
         assertEquals(2, description.getMaxLines());
         assertFalse(description.isFocusable());
@@ -517,10 +543,106 @@ public class PlayerFlowTest {
         player.onPlayerError(new PlaybackException("HTTP", null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS));
         assertEquals(1, player.current().sources.size());
     }
+
+    @Test @Config(sdk = {16, 28})
+    public void historyRetryRefreshesTheOriginalLineWithAutoSwitchOff() throws Exception {
+        app.settings().setAutoLineSwitch(false);
+        WatchHistoryItem saved = new WatchHistoryItem();
+        saved.apiLineId = "local"; saved.movieId = "1"; saved.movieName = "测试影片";
+        saved.lineId = "local|lineA"; saved.episodeTitle = "第2集";
+        saved.episodeUrl = "https://example.com/expired.mp4"; saved.position = 28000;
+
+        TestPlayerActivity player = player(new Intent(app, PlayerActivity.class)
+                .putExtra(PlayerActivity.EXTRA_API_ID, saved.apiLineId)
+                .putExtra(PlayerActivity.EXTRA_MOVIE_ID, saved.movieId)
+                .putExtra(PlayerActivity.EXTRA_FALLBACK_URL, saved.episodeUrl)
+                .putExtra(PlayerActivity.EXTRA_HISTORY_ITEM, saved));
+        int firstRequests = server.getRequestCount();
+        player.onPlayerError(new PlaybackException("HTTP", null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS));
+        assertEquals(View.VISIBLE, player.findViewById(R.id.player_error).getVisibility());
+        assertEquals(1, player.players.size());
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                return new MockResponse().setBody(detail().replace("/2.mp4", "/fresh-2.mp4"));
+            }
+        });
+        player.findViewById(R.id.player_error_retry).performClick();
+        await(() -> player.players.size() == 2);
+        assertEquals(firstRequests + 1, server.getRequestCount());
+        assertEquals(saved.lineId, line(player));
+        PlayEpisode episode = ReflectionHelpers.getField(player, "currentEpisode");
+        assertEquals(saved.episodeTitle, episode.title);
+        assertEquals("https://example.com/fresh-2.mp4", episode.url);
+        assertEquals(saved.position, player.current().position);
+        assertEquals(View.GONE, player.findViewById(R.id.player_error).getVisibility());
+        assertNull(player.findViewById(R.id.player_clock).getBackground());
+    }
+
+    @Test @Config(sdk = {16, 28})
+    public void historyRetryWithoutAnInitialEpisodeFetchesDetailAgain() throws Exception {
+        app.settings().setAutoLineSwitch(false);
+        WatchHistoryItem saved = new WatchHistoryItem();
+        saved.apiLineId = "local"; saved.movieId = "1"; saved.movieName = "测试影片";
+        saved.lineId = "local|lineA"; saved.episodeTitle = "第2集"; saved.position = 18000;
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                return new MockResponse().setBody(detail().replace("lineA", "differentLine"));
+            }
+        });
+        ActivityController<TestPlayerActivity> screen = Robolectric.buildActivity(TestPlayerActivity.class,
+                new Intent(app, PlayerActivity.class).putExtra(PlayerActivity.EXTRA_API_ID, "local")
+                        .putExtra(PlayerActivity.EXTRA_MOVIE_ID, "1")
+                        .putExtra(PlayerActivity.EXTRA_HISTORY_ITEM, saved)).create().start().resume().visible();
+        screens.add(screen);
+        TestPlayerActivity player = screen.get();
+        await(() -> player.findViewById(R.id.player_error).getVisibility() == View.VISIBLE);
+        assertTrue(player.players.isEmpty());
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                return new MockResponse().setBody(detail());
+            }
+        });
+        player.findViewById(R.id.player_error_retry).performClick();
+        await(() -> player.players.size() == 1);
+        assertEquals("local|lineA", line(player));
+        assertEquals(saved.position, player.current().position);
+        assertEquals("第2集", ((PlayEpisode) ReflectionHelpers.getField(player, "currentEpisode")).title);
+    }
+
+    @Test @Config(sdk = {16, 28})
+    public void shortDetailViewportScrollsToEpisodes() throws Exception {
+        Intent intent = new Intent(app, DetailActivity.class).putExtra(DetailActivity.EXTRA_API_ID, "local")
+                .putExtra(DetailActivity.EXTRA_MOVIE_ID, "1");
+        ActivityController<DetailActivity> screen = Robolectric.buildActivity(DetailActivity.class, intent)
+                .create().start().resume().visible();
+        screens.add(screen);
+        await(() -> ReflectionHelpers.getField(screen.get(), "movie") != null);
+        layoutDetail(screen.get(), 560, 220);
+        androidx.recyclerview.widget.RecyclerView grid = screen.get().findViewById(R.id.detail_episodes);
+        assertTrue(grid.canScrollVertically(1));
+        grid.scrollBy(0, 600);
+        View firstEpisode = grid.findViewHolderForAdapterPosition(1).itemView;
+        assertTrue(firstEpisode.getBottom() <= grid.getHeight());
+        assertTrue(firstEpisode.getTop() >= 0);
+        assertTrue(firstEpisode.requestFocus());
+        firstEpisode.performClick();
+        org.robolectric.shadows.ShadowActivity.IntentForResult launch =
+                Shadows.shadowOf(screen.get()).getNextStartedActivityForResult();
+        assertEquals(0, launch.intent.getIntExtra(PlayerActivity.EXTRA_EPISODE, -1));
+    }
+
+    private static void layoutDetail(DetailActivity activity, int width, int height) {
+        View decor = activity.getWindow().getDecorView();
+        decor.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        decor.layout(0, 0, width, height);
+    }
+
     @Test public void resultRestoresLatestLineEpisodeAndContinueWithoutWaitingForDisk() throws Exception {
         Intent detailIntent = new Intent(app, DetailActivity.class).putExtra(DetailActivity.EXTRA_API_ID, "local").putExtra(DetailActivity.EXTRA_MOVIE_ID, "1");
         ActivityController<DetailActivity> details = Robolectric.buildActivity(DetailActivity.class, detailIntent).create().start().resume().visible();
         screens.add(details); await(() -> ReflectionHelpers.getField(details.get(), "movie") != null);
+        layoutDetail(details.get(), 1200, 640);
         details.get().findViewById(R.id.detail_play).performClick();
         org.robolectric.shadows.ShadowActivity.IntentForResult launch = Shadows.shadowOf(details.get()).getNextStartedActivityForResult();
         assertEquals(PlayerActivity.REQUEST_PLAYBACK, launch.requestCode);
@@ -538,12 +660,9 @@ public class PlayerFlowTest {
         assertTrue(((String) ReflectionHelpers.getField(details.get(), "selectedLineId")).endsWith("lineB"));
         assertEquals("继续播放 第3集", ((TextView) details.get().findViewById(R.id.detail_continue)).getText().toString());
         androidx.recyclerview.widget.RecyclerView grid = details.get().findViewById(R.id.detail_episodes);
-        View decor = details.get().getWindow().getDecorView();
-        decor.measure(View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY));
-        decor.layout(0, 0, 1200, 640);
+        layoutDetail(details.get(), 1200, 640);
         Shadows.shadowOf(Looper.getMainLooper()).idle();
-        assertNotNull(grid.findViewHolderForAdapterPosition(2)); assertTrue(grid.findViewHolderForAdapterPosition(2).itemView.hasFocus());
+        assertNotNull(grid.findViewHolderForAdapterPosition(3)); assertTrue(grid.findViewHolderForAdapterPosition(3).itemView.hasFocus());
         details.get().findViewById(R.id.detail_continue).performClick();
         WatchHistoryItem next = (WatchHistoryItem) Shadows.shadowOf(details.get()).getNextStartedActivityForResult().intent.getSerializableExtra(PlayerActivity.EXTRA_HISTORY_ITEM);
         assertEquals(2, next.episodeIndex); assertEquals(25000, next.position); assertTrue(next.lineId.endsWith("lineB"));

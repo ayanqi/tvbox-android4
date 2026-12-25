@@ -370,6 +370,46 @@ public class SettingsRepository {
         return prefs.getBoolean(KEY_CHECK_UPDATE, true);
     }
 
+    public String videoDecoderPreference() {
+        return prefs.getString("video_decoder_preference", "AUTO");
+    }
+
+    public void setVideoDecoderPreference(String value) {
+        prefs.edit().putString("video_decoder_preference", value).apply();
+    }
+
+    public boolean showPlaybackClock() {
+        return prefs.getBoolean("show_playback_clock", true);
+    }
+
+    public void setShowPlaybackClock(boolean value) {
+        prefs.edit().putBoolean("show_playback_clock", value).apply();
+    }
+
+    public boolean showPlaybackProgress() {
+        return prefs.getBoolean("show_playback_progress", true);
+    }
+
+    public void setShowPlaybackProgress(boolean value) {
+        prefs.edit().putBoolean("show_playback_progress", value).apply();
+    }
+
+    public boolean showShortcutHints() {
+        return prefs.getBoolean("show_shortcut_hints", true);
+    }
+
+    public void setShowShortcutHints(boolean value) {
+        prefs.edit().putBoolean("show_shortcut_hints", value).apply();
+    }
+
+    public boolean showDoubanHot() {
+        return prefs.getBoolean("show_douban_hot", true);
+    }
+
+    public void setShowDoubanHot(boolean value) {
+        prefs.edit().putBoolean("show_douban_hot", value).apply();
+    }
+
     public void setCheckUpdateOnStart(boolean value) {
         prefs.edit().putBoolean(KEY_CHECK_UPDATE, value).apply();
     }

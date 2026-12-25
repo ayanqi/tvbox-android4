@@ -17,7 +17,6 @@ import android.widget.Toast;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 
-import com.google.android.exoplayer2.DefaultRenderersFactory;
 import com.google.android.exoplayer2.ExoPlayer;
 import com.google.android.exoplayer2.PlaybackException;
 import com.google.android.exoplayer2.PlaybackParameters;
@@ -35,6 +34,7 @@ import com.tvbox.android44.app.TvBoxApp;
 import com.tvbox.android44.common.AppConstants;
 import com.tvbox.android44.common.Result;
 import com.tvbox.android44.data.local.SettingsRepository;
+import com.tvbox.android44.data.local.VodCache;
 import com.tvbox.android44.data.repository.MovieRepository;
 import com.tvbox.android44.data.repository.DetailSupplement;
 import com.tvbox.android44.data.remote.HttpClients;
@@ -47,6 +47,7 @@ import com.tvbox.android44.domain.model.WatchHistoryItem;
 import com.tvbox.android44.domain.playback.AutoSwitchPolicy;
 import com.tvbox.android44.domain.playback.BufferJudger;
 import com.tvbox.android44.domain.playback.PlaybackSelection;
+import com.tvbox.android44.feature.cache.VodCacheActivity;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -78,6 +79,10 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     private static final int[] RESIZE_MODES = {
             AspectRatioFrameLayout.RESIZE_MODE_FIT, AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
             AspectRatioFrameLayout.RESIZE_MODE_FILL
+    };
+    private static final int[] DECODER_LABELS = {
+            R.string.settings_decoder_auto, R.string.settings_decoder_hardware,
+            R.string.settings_decoder_software
     };
 
     public static void startForResult(android.app.Activity from, String apiId, String movieId,
@@ -114,9 +119,26 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         from.startActivityForResult(intent, REQUEST_PLAYBACK);
     }
 
+    public static void playCached(android.app.Activity from, WatchHistoryItem media) {
+        WatchHistoryItem saved = new WatchHistoryItem(media);
+        WatchHistoryItem previous = TvBoxApp.get().history().find(media.apiLineId, media.movieId);
+        if (previous != null && VodCache.id(previous).equals(VodCache.id(media))) {
+            saved.position = previous.position;
+            saved.duration = previous.duration;
+        }
+        startForResultWithHistory(from, saved, true);
+    }
+
     private PlayerView playerView;
     private ExoPlayer player;
     private PlayerControllerView controller;
+    private TextView playbackClock;
+    private android.widget.ProgressBar playbackProgress;
+    private boolean showPlaybackClock;
+    private boolean showPlaybackProgress;
+    private long lastClockMinute = Long.MIN_VALUE;
+    private final java.text.SimpleDateFormat clockFormat =
+            new java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA);
     private PlayerOptionsDialog optionsDialog;
     private boolean introPending;
     private ProgressBar buffering;
@@ -211,6 +233,11 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
                 : savedInstanceState.getBoolean(STATE_INTRO_PENDING);
 
         playerView = findViewById(R.id.player_view);
+        playbackClock = findViewById(R.id.player_clock);
+        playbackProgress = findViewById(R.id.player_full_width_progress);
+        showPlaybackClock = TvBoxApp.get().settings().showPlaybackClock();
+        showPlaybackProgress = TvBoxApp.get().settings().showPlaybackProgress();
+        clockFormat.setTimeZone(java.util.TimeZone.getTimeZone("Asia/Shanghai"));
         applyPictureMode(TvBoxApp.get().settings().pictureMode());
         buffering = findViewById(R.id.player_buffering);
         hint = findViewById(R.id.player_hint);
@@ -256,7 +283,8 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
                     player.seekTo(player.getDuration() * progressPercent / 1000);
                 }
             }
-        });
+        }, TvBoxApp.get().settings().showShortcutHints());
+        controller.setOnVisibilityChanged(this::renderPlaybackOverlays);
 
         new PlayerGestureHelper(this, new PlayerGestureHelper.Callback() {
             @Override
@@ -358,25 +386,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
 
         findViewById(R.id.player_error_retry).setOnClickListener(new View.OnClickListener() {
             @Override
-            public void onClick(View v) {
-                errorOverlay.setVisibility(View.GONE);
-                triedLines.clear();
-                if (recoveryTarget != null) {
-                    WatchHistoryItem retry = recoveryTarget;
-                    cancelResumeSearch();
-                    resumeHistory = retry;
-                    resumePosition = retry.position;
-                    fallbackUrl = retry.episodeUrl;
-                    currentSource = null;
-                    currentEpisode = null;
-                    movie = null;
-                    usingLastUrl = false;
-                    readyRecorded = false;
-                    loadDetailAndPlay();
-                } else {
-                    startPlayback();
-                }
-            }
+            public void onClick(View v) { retryPlayback(); }
         });
         findViewById(R.id.player_error_back).setOnClickListener(new View.OnClickListener() {
             @Override
@@ -385,9 +395,9 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             }
         });
 
-        if (getIntent().getBooleanExtra(EXTRA_USE_LAST_URL, false)) tryFallbackUrl();
+        if (getIntent().getBooleanExtra(EXTRA_USE_LAST_URL, false) || hasCompletedCache(resumeHistory)) tryFallbackUrl();
         else TvBoxApp.get().sourceCatalog().whenCacheLoaded(() -> {
-            if (!isFinishing() && !isActivityDestroyed()) loadDetailAndPlay();
+            if (!isFinishing() && !isActivityDestroyed()) loadDetailAndPlay(historyPlayback);
         });
     }
 
@@ -395,19 +405,58 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
 
     // ===== 数据与创建 =====
 
-    private void loadDetailAndPlay() {
+    private void retryPlayback() {
+        errorOverlay.setVisibility(View.GONE);
+        triedLines.clear();
+        if (!historyPlayback && currentEpisode != null) {
+            startPlayback();
+            return;
+        }
+        if (historyPlayback) {
+            WatchHistoryItem retry = recoveryTarget;
+            if (retry == null) {
+                retry = currentEpisode == null ? new WatchHistoryItem(resumeHistory) : buildHistoryItem();
+                if (!readyRecorded) retry.position = Math.max(resumePosition, retry.position);
+            }
+            saveHistory();
+            cancelResumeSearch();
+            resumeHistory = retry;
+            resumePosition = retry.position;
+            fallbackUrl = retry.episodeUrl;
+            lineId = retry.lineId;
+            episodeIndex = retry.episodeIndex;
+            restoringSession = true;
+        }
+        releasePlayer();
+        currentSource = null;
+        currentEpisode = null;
+        movie = null;
+        usingLastUrl = false;
+        readyRecorded = false;
+        if (hasCompletedCache(resumeHistory)) tryFallbackUrl();
+        else loadDetailAndPlay(true);
+    }
+
+    private boolean hasCompletedCache(WatchHistoryItem item) {
+        if (item == null || !VodCache.supportedAddress(item.episodeUrl)) return false;
+        VodCache.Task task = TvBoxApp.get().vodCache().find(item);
+        return task != null && task.state == VodCache.State.COMPLETE;
+    }
+
+    private void loadDetailAndPlay(boolean refresh) {
         buffering.setVisibility(View.VISIBLE);
+        if (detailRequest != null) detailRequest.cancel();
         ApiLine api = findApi(apiId);
         if (api == null) {
             if (resumeHistory != null) tryFallbackUrl();
             else showError(getString(R.string.source_unavailable_search));
             return;
         }
-        detailRequest = TvBoxApp.get().movies().fetchDetail(api, movieId,
+        detailRequest = TvBoxApp.get().movies().fetchDetail(api, movieId, refresh,
                 new MovieRepository.Callback<Movie>() {
                     @Override
                     public void onResult(Result<Movie> result) {
-                        if (isFinishing() || isActivityDestroyed()) {
+                        if (isFinishing() || isActivityDestroyed() || result.isCancelled()) {
                             return;
                         }
                         if (result.isSuccess() && result.data() != null) {
@@ -432,7 +481,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         if (fallbackUrl != null && okhttp3.HttpUrl.parse(fallbackUrl) != null) {
             usingLastUrl = true;
             if (lineId == null || lineId.isEmpty()) lineId = "history";
-            showHint(getString(R.string.player_fallback_hint));
+            showHint(getString(hasCompletedCache(resumeHistory) ? R.string.cache_offline_hint : R.string.player_fallback_hint));
             Movie previousDetail = movie;
             movie = resumeHistory == null
                     ? new Movie(movieId, apiId, "", getString(R.string.history_playback))
@@ -452,7 +501,6 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             episodeIndex = 0;
             startPlayback();
         } else if (historyPlayback) {
-            waitingForResume = true;
             recoverHistory();
         } else {
             showError(getString(R.string.source_unavailable_search));
@@ -488,7 +536,8 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             selection.position = resumePosition;
         }
         PlaybackSelection resolved = historyPlayback
-                ? PlaybackSelection.resume(movie, selection, triedLines, !restoringSession)
+                ? PlaybackSelection.resume(movie, selection, triedLines, !restoringSession,
+                        TvBoxApp.get().settings().autoLineSwitch())
                 : PlaybackSelection.resolve(movie, selection, resumeHistory != null && !restoringSession);
         if (resolved == null) {
             if (historyPlayback) tryFallbackUrl();
@@ -511,6 +560,11 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
 
     private void recoverHistory() {
         if (stopped || isFinishing() || isActivityDestroyed()) return;
+        if (!TvBoxApp.get().settings().autoLineSwitch()) {
+            cancelResumeSearch();
+            showError(getString(R.string.player_resume_not_found));
+            return;
+        }
         if (recoveryTarget == null) {
             recoveryTarget = currentEpisode == null ? new WatchHistoryItem(resumeHistory) : buildHistoryItem();
             if (currentEpisode != null && !readyRecorded) {
@@ -607,8 +661,14 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             return;
         }
         if (stopped) return;
-        mediaSources = new VodMediaSources(buildDataSourceFactory(), TvBoxApp.get().settings().vodAdSkip());
-        mediaHls = VodMediaSources.isHls(currentEpisode.url);
+        WatchHistoryItem cacheMedia = buildHistoryItem();
+        VodCache cache = TvBoxApp.get().vodCache();
+        VodCache.Task cached = cache.find(cacheMedia);
+        DataSource.Factory network = buildDataSourceFactory();
+        mediaSources = new VodMediaSources(cache.playbackFactory(cacheMedia, network, false),
+                cache.playbackFactory(cacheMedia, network, true), TvBoxApp.get().settings().vodAdSkip());
+        mediaHls = cached != null && cached.state == VodCache.State.COMPLETE
+                ? cached.hls : VodMediaSources.isHls(currentEpisode.url);
         mediaFallbackUsed = false;
         readyRecorded = false;
         judger.reset();
@@ -648,7 +708,8 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     }
 
     protected ExoPlayer createPlayer() {
-        return new SimpleExoPlayer.Builder(this, new DefaultRenderersFactory(this))
+        return new SimpleExoPlayer.Builder(this, VideoDecoderPreference.fromStorage(
+                TvBoxApp.get().settings().videoDecoderPreference()).renderers(this))
                 .setTrackSelector(new DefaultTrackSelector(this)).build();
     }
 
@@ -756,6 +817,10 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     @Override
     public void onPlayerError(PlaybackException error) {
         if (player == null || stopped) return;
+        if (currentEpisode != null && hasCompletedCache(buildHistoryItem())) {
+            showError("离线缓存无法播放，请在缓存管理中重新下载");
+            return;
+        }
         if (!mediaFallbackUsed && mediaSources.shouldFallback(error, mediaHls)) {
             mediaFallbackUsed = true;
             mediaHls = !mediaHls;
@@ -939,7 +1004,73 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
                 currentEpisode.title, () -> showEpisodeOptions(dialog)));
         rows.add(new PlayerOptionsDialog.Option(getText(R.string.player_lines),
                 lineLabel(currentSource), () -> showLineOptions(dialog)));
+        VideoDecoderPreference decoder = VideoDecoderPreference.fromStorage(settings.videoDecoderPreference());
+        rows.add(new PlayerOptionsDialog.Option(getText(R.string.settings_decoder_mode),
+                getText(DECODER_LABELS[decoder.ordinal()]), () -> showDecoderOptions(dialog)));
+        rows.add(new PlayerOptionsDialog.Option(getText(R.string.cache_playback_speed),
+                speedLabel(speedIndex), () -> showSpeedOptions(dialog)));
+        VodCache cache = TvBoxApp.get().vodCache();
+        WatchHistoryItem media = currentEpisode == null ? null : buildHistoryItem();
+        VodCache.Task task = media == null ? null : cache.find(media);
+        rows.add(new PlayerOptionsDialog.Option(getText(R.string.cache_current),
+                task == null ? getText(R.string.cache_download_now) : task.state == VodCache.State.COMPLETE
+                        ? getText(R.string.cache_complete) : getText(R.string.cache_manager), () -> {
+            if (media == null || !VodCache.supportedAddress(media.episodeUrl)) {
+                showHint(getString(R.string.cache_no_address));
+                return;
+            }
+            if (task == null) {
+                cache.enqueue(java.util.Collections.singletonList(media));
+                showPlaybackOptions(dialog, 6);
+                showHint(getString(R.string.cache_added));
+            } else {
+                dialog.dismiss();
+                startActivity(new Intent(this, VodCacheActivity.class));
+            }
+        }));
+        rows.add(new PlayerOptionsDialog.Option(getText(R.string.cache_manager), null, () -> {
+            dialog.dismiss();
+            startActivity(new Intent(this, VodCacheActivity.class));
+        }));
         dialog.showPage(getText(R.string.player_settings_title), rows, selected, null);
+    }
+
+    private void showDecoderOptions(PlayerOptionsDialog dialog) {
+        SettingsRepository settings = TvBoxApp.get().settings();
+        VideoDecoderPreference current = VideoDecoderPreference.fromStorage(settings.videoDecoderPreference());
+        List<PlayerOptionsDialog.Option> rows = new ArrayList<>();
+        for (VideoDecoderPreference mode : VideoDecoderPreference.values()) {
+            rows.add(new PlayerOptionsDialog.Option(getText(DECODER_LABELS[mode.ordinal()]),
+                    currentOption(current == mode), () -> {
+                if (current != mode) {
+                    settings.setVideoDecoderPreference(mode.name());
+                    boolean playing = player == null || player.getPlayWhenReady();
+                    if (player != null) resumePosition = Math.max(0, player.getCurrentPosition());
+                    startPlayback(playing);
+                }
+                showPlaybackOptions(dialog, 4);
+            }));
+        }
+        dialog.showPage(getText(R.string.settings_decoder_mode), rows, current.ordinal(),
+                () -> showPlaybackOptions(dialog, 4));
+    }
+
+    private String speedLabel(int index) {
+        return String.format(java.util.Locale.US, "%.2fx", AppConstants.SPEED_SEQUENCE[index]);
+    }
+
+    private void showSpeedOptions(PlayerOptionsDialog dialog) {
+        List<PlayerOptionsDialog.Option> rows = new ArrayList<>();
+        for (int i = 0; i < AppConstants.SPEED_SEQUENCE.length; i++) {
+            final int choice = i;
+            rows.add(new PlayerOptionsDialog.Option(speedLabel(i), currentOption(speedIndex == i), () -> {
+                speedIndex = choice;
+                applySpeed();
+                showPlaybackOptions(dialog, 5);
+            }));
+        }
+        dialog.showPage(getText(R.string.cache_playback_speed), rows, speedIndex,
+                () -> showPlaybackOptions(dialog, 5));
     }
 
     private void showPictureOptions(PlayerOptionsDialog dialog) {
@@ -1245,6 +1376,32 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
                 }
             }
             controller.updateTime(position, duration);
+            renderPlaybackOverlays(position, duration);
+        }
+    }
+
+    private void renderPlaybackOverlays() {
+        renderPlaybackOverlays(player == null ? 0 : player.getCurrentPosition(),
+                player == null ? 0 : player.getDuration());
+    }
+
+    private void renderPlaybackOverlays(long position, long duration) {
+        if (!showPlaybackClock && !showPlaybackProgress) return;
+        boolean visible = !stopped && player != null && !controller.isShown()
+                && errorOverlay.getVisibility() != View.VISIBLE;
+        playbackClock.setVisibility(visible && showPlaybackClock ? View.VISIBLE : View.GONE);
+        if (visible && showPlaybackClock) {
+            long now = System.currentTimeMillis();
+            if (lastClockMinute != now / 60_000L) {
+                lastClockMinute = now / 60_000L;
+                playbackClock.setText(clockFormat.format(new java.util.Date(now)));
+            }
+        }
+        boolean progressVisible = visible && showPlaybackProgress && duration > 0
+                && player.isCurrentMediaItemSeekable() && !player.isCurrentMediaItemLive();
+        playbackProgress.setVisibility(progressVisible ? View.VISIBLE : View.GONE);
+        if (progressVisible) {
+            playbackProgress.setProgress((int) (1000d * Math.max(0, Math.min(position, duration)) / duration));
         }
     }
 
@@ -1326,6 +1483,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         buffering.setVisibility(View.GONE);
         errorText.setText(text);
         errorOverlay.setVisibility(View.VISIBLE);
+        renderPlaybackOverlays();
         findViewById(R.id.player_error_retry).requestFocus();
     }
 

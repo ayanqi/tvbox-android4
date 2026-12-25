@@ -7,6 +7,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.EditText;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
@@ -34,15 +35,19 @@ import com.tvbox.android44.common.ui.ChipAdapter;
 import com.tvbox.android44.common.ui.GridSpacingDecoration;
 import com.tvbox.android44.common.ui.TvUi;
 import com.tvbox.android44.data.local.SettingsRepository;
+import com.tvbox.android44.data.local.PlatformLiveFavorites;
 import com.tvbox.android44.common.StateLayout;
 import com.tvbox.android44.data.remote.HttpClients;
 import com.tvbox.android44.data.remote.PlatformLiveClient;
+import com.tvbox.android44.data.remote.CancelScope;
 import com.tvbox.android44.domain.model.PlatformLive;
 import com.tvbox.android44.feature.live.LivePageHeader;
 import com.tvbox.android44.feature.player.OkHttpDataSource;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /** 平台和分类固定在房间列表上方，播放层独立维护返回焦点。 */
@@ -58,6 +63,13 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
     private ChipAdapter groupAdapter;
     private ChipAdapter categoryAdapter;
     private PlatformAdapters.RoomAdapter roomAdapter;
+    private final Map<String, PlatformLive.Room> loadedRooms = new LinkedHashMap<>();
+    private CancelScope roomRequest;
+    private PlatformLiveFavorites favorites;
+    private TextView roomSearch;
+    private TextView favoritesButton;
+    private String roomQuery = "";
+    private boolean showingFavorites;
 
     private View browser;
     private View playerOverlay;
@@ -130,7 +142,17 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
         categoryAdapter = bindChips(categoriesList, (chip, index) -> {
             if (currentCategory == null || !chip.id.equals(currentCategory.id)) selectCategory(categories.get(index));
         });
-        roomAdapter = new PlatformAdapters.RoomAdapter(this::enterPlayer);
+        favorites = new PlatformLiveFavorites(this);
+        roomSearch = findViewById(R.id.platform_room_search);
+        favoritesButton = findViewById(R.id.platform_favorites);
+        roomSearch.setOnClickListener(view -> openRoomSearch());
+        favoritesButton.setOnClickListener(view -> toggleFavorites());
+        roomAdapter = new PlatformAdapters.RoomAdapter(this::enterPlayer, favorites, room -> {
+            if (favorites.toggle(room) && showingFavorites) {
+                renderFavorites();
+                favoritesButton.requestFocus();
+            }
+        });
         int width = getResources().getConfiguration().screenWidthDp;
         list.setLayoutManager(new GridLayoutManager(this, width >= 800 ? 4 : width >= 580 ? 3 : 2));
         list.setAdapter(roomAdapter);
@@ -190,6 +212,8 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
     }
 
     private void loadSites() {
+        showingFavorites = false;
+        favoritesButton.setText(R.string.platform_favorites);
         final int request = beginCatalogLoad();
         sitesList.setVisibility(View.GONE);
         groupsList.setVisibility(View.GONE);
@@ -283,16 +307,20 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
 
     private void selectCategory(PlatformLive.Category category) {
         currentCategory = category;
+        roomQuery = "";
         categoryAdapter.setSelected(category.id);
         loadRooms(true);
     }
 
     private int beginCatalogLoad() {
+        cancelRoomRequest();
         roomsPage = 0;
         roomsHasMore = false;
         loadingRooms = false;
         list.setVisibility(View.GONE);
         status.setVisibility(View.GONE);
+        roomSearch.setVisibility(View.GONE);
+        loadedRooms.clear();
         roomAdapter.clear();
         title.setText(R.string.live_catalog_heading);
         state.showLoading(null);
@@ -303,10 +331,18 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
         return !isFinishing() && !isActivityDestroyed() && browseRequest == request;
     }
 
+    private void cancelRoomRequest() {
+        if (roomRequest != null) roomRequest.cancel();
+        roomRequest = null;
+    }
+
     private void loadRooms(boolean reset) {
+        if (showingFavorites || currentSite == null || currentCategory == null) return;
         if (reset) {
             beginCatalogLoad();
             title.setText(currentCategory.name);
+            roomSearch.setVisibility(View.VISIBLE);
+            updateRoomSearchLabel();
             list.scrollToPosition(0);
         }
         loadingRooms = true;
@@ -314,8 +350,9 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
         if (!reset) status.setText(R.string.loading);
         final int page = roomsPage + 1;
         final int request = ++browseRequest;
-        TvBoxApp.get().platformLive().rooms(currentSite.id, currentCategory.id, page, result -> {
+        roomRequest = TvBoxApp.get().platformLive().rooms(currentSite.id, currentCategory.id, page, result -> {
             if (!isCurrent(request)) return;
+            roomRequest = null;
             loadingRooms = false;
             if (!result.isSuccess() || result.data() == null) {
                 if (reset) {
@@ -328,19 +365,113 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
                 return;
             }
             PlatformLiveClient.RoomsPage response = result.data();
-            int added = roomAdapter.appendRooms(response.rooms);
+            List<PlatformLive.Room> added = new ArrayList<>();
+            for (PlatformLive.Room room : response.rooms) {
+                if (!loadedRooms.containsKey(room.dedupeKey())) added.add(room);
+                loadedRooms.put(room.dedupeKey(), room);
+            }
             roomsPage = page;
-            roomsHasMore = response.hasMore && added > 0;
-            if (roomAdapter.getItemCount() == 0) {
+            roomsHasMore = response.hasMore && !response.rooms.isEmpty();
+            if (loadedRooms.isEmpty() && roomQuery.isEmpty()) {
                 state.showError(getString(R.string.platform_empty_rooms), () -> loadRooms(true), false);
                 return;
             }
-            list.setVisibility(View.VISIBLE);
-            state.showContent();
-            if (!roomsHasMore && status.hasFocus()) list.requestFocus();
-            status.setText(R.string.platform_load_more);
-            status.setVisibility(roomsHasMore ? View.VISIBLE : View.GONE);
+            if (roomQuery.isEmpty()) roomAdapter.appendRooms(added);
+            else roomAdapter.replaceRooms(matchingRooms(), false);
+            renderRoomState();
         });
+    }
+
+    private void updateRoomSearchLabel() {
+        roomSearch.setText(roomQuery.isEmpty() ? getString(R.string.platform_room_search)
+                : getString(R.string.platform_room_search_active, roomQuery));
+    }
+
+    private void openRoomSearch() {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint(R.string.platform_room_search_hint);
+        input.setText(roomQuery);
+        input.setSelection(input.length());
+        androidx.appcompat.app.AlertDialog dialog = new androidx.appcompat.app.AlertDialog.Builder(this, R.style.TvDialog)
+                .setTitle(R.string.platform_room_search)
+                .setView(input)
+                .setPositiveButton(android.R.string.search_go, (window, button) -> applyRoomSearch(input.getText().toString()))
+                .setNeutralButton(R.string.platform_room_search_clear, (window, button) -> applyRoomSearch(""))
+                .setNegativeButton(android.R.string.cancel, null)
+                .create();
+        dialog.setOnDismissListener(window -> roomSearch.requestFocus());
+        dialog.show();
+        input.requestFocus();
+    }
+
+    private void applyRoomSearch(String query) {
+        roomQuery = query.trim();
+        updateRoomSearchLabel();
+        roomAdapter.replaceRooms(matchingRooms(), false);
+        list.scrollToPosition(0);
+        renderRoomState();
+        if (!roomQuery.isEmpty() && roomAdapter.getItemCount() == 0 && roomsHasMore && !loadingRooms) loadRooms(false);
+    }
+
+    private List<PlatformLive.Room> matchingRooms() {
+        String needle = roomQuery.toLowerCase(Locale.ROOT);
+        List<PlatformLive.Room> matches = new ArrayList<>();
+        for (PlatformLive.Room room : loadedRooms.values()) {
+            if (needle.isEmpty() || contains(room.anchorName, needle) || contains(room.title, needle)) matches.add(room);
+        }
+        return matches;
+    }
+
+    private static boolean contains(String label, String needle) {
+        return label != null && label.toLowerCase(Locale.ROOT).contains(needle);
+    }
+
+    private void renderRoomState() {
+        boolean hasRooms = roomAdapter.getItemCount() > 0;
+        list.setVisibility(hasRooms ? View.VISIBLE : View.GONE);
+        if (hasRooms) state.showContent();
+        else if (!loadingRooms) state.showEmpty(getString(roomQuery.isEmpty()
+                ? R.string.platform_empty_rooms : R.string.platform_room_no_results));
+        if (!roomsHasMore && status.hasFocus()) {
+            if (hasRooms) list.requestFocus();
+            else roomSearch.requestFocus();
+        }
+        status.setText(roomPageFailed ? R.string.platform_rooms_retry : roomQuery.isEmpty()
+                ? R.string.platform_load_more : R.string.platform_room_search_next);
+        status.setVisibility(roomsHasMore ? View.VISIBLE : View.GONE);
+    }
+
+    private void toggleFavorites() {
+        showingFavorites = !showingFavorites;
+        favoritesButton.setText(showingFavorites ? R.string.platform_back_to_catalog : R.string.platform_favorites);
+        if (showingFavorites) {
+            ++browseRequest;
+            cancelRoomRequest();
+            sitesList.setVisibility(View.GONE);
+            groupsList.setVisibility(View.GONE);
+            categoriesList.setVisibility(View.GONE);
+            roomSearch.setVisibility(View.GONE);
+            status.setVisibility(View.GONE);
+            list.scrollToPosition(0);
+            renderFavorites();
+        } else if (currentCategory == null) {
+            loadSites();
+        } else {
+            sitesList.setVisibility(View.VISIBLE);
+            groupsList.setVisibility(currentGroup == null ? View.GONE : View.VISIBLE);
+            categoriesList.setVisibility(categories.isEmpty() ? View.GONE : View.VISIBLE);
+            loadRooms(true);
+        }
+    }
+
+    private void renderFavorites() {
+        title.setText(R.string.platform_favorites);
+        roomAdapter.replaceRooms(favorites.all(), true);
+        boolean hasRooms = roomAdapter.getItemCount() > 0;
+        list.setVisibility(hasRooms ? View.VISIBLE : View.GONE);
+        if (hasRooms) state.showContent();
+        else state.showEmpty(getString(R.string.platform_favorites_empty));
     }
 
     private void showBrowseError(Result<?> result, Runnable retry) {
@@ -418,7 +549,9 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
         }
         PlatformLive.StreamCandidate c = stream.candidates.get(candidateIndex);
         releasePlayer();
-        player = new SimpleExoPlayer.Builder(this).build();
+        player = new SimpleExoPlayer.Builder(this,
+                com.tvbox.android44.feature.player.VideoDecoderPreference.fromStorage(
+                        TvBoxApp.get().settings().videoDecoderPreference()).renderers(this)).build();
         player.addListener(this);
         playerView.setPlayer(player);
         OkHttpDataSource.Factory base =
@@ -545,7 +678,9 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (playerOverlay.getVisibility() != View.VISIBLE) return super.dispatchKeyEvent(event);
+        if (playerOverlay.getVisibility() != View.VISIBLE) {
+            return moveRoomFocus(event) || super.dispatchKeyEvent(event);
+        }
         int code = event.getKeyCode();
         if (code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
                 || (openingControls && (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER))) {
@@ -560,6 +695,19 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
             return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    private boolean moveRoomFocus(KeyEvent event) {
+        int key = event.getKeyCode();
+        if (event.getAction() != KeyEvent.ACTION_DOWN
+                || (key != KeyEvent.KEYCODE_DPAD_DOWN && key != KeyEvent.KEYCODE_DPAD_UP)) return false;
+        View focused = getCurrentFocus();
+        View room = focused == null ? null : list.findContainingItemView(focused);
+        if (room == null) return false;
+        View favorite = room.findViewById(R.id.room_favorite);
+        if (key == KeyEvent.KEYCODE_DPAD_DOWN && focused == room) return favorite.requestFocus();
+        if (key == KeyEvent.KEYCODE_DPAD_UP && focused == favorite) return room.requestFocus();
+        return false;
     }
 
     @Override
@@ -585,6 +733,7 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
 
     @Override
     protected void onDestroy() {
+        cancelRoomRequest();
         releasePlayer();
         main.removeCallbacksAndMessages(null);
         super.onDestroy();

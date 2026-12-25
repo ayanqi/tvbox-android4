@@ -72,6 +72,21 @@ class PrepareReleaseTest(unittest.TestCase):
             self.invoke()
         self.assertFalse(self.output.exists())
 
+    def test_explicit_equal_version_with_original_debug_certificate_is_manual_only(self):
+        self.code = 1
+        self.debug = self.old_debug = True
+        self.invoke('--allow-legacy-debug-upgrade', '--allow-same-version-code')
+        metadata = json.loads((self.output / 'apk-info.json').read_text(encoding='utf-8-sig'))
+        self.assertEqual('legacy-debug-release', metadata['signing'])
+        self.assertTrue(metadata['canUpgradePreviousInstallation'])
+        self.assertFalse(metadata['triggersPreviousVersionOta'])
+
+    def test_equal_version_flag_never_allows_downgrade(self):
+        self.code = 0
+        with self.assertRaisesRegex(ValueError, '基线|版本码'):
+            self.invoke('--allow-same-version-code')
+        self.assertFalse(self.output.exists())
+
     def test_changed_certificate_refuses_output_by_default(self):
         self.certificate = 'b' * 64
         with self.assertRaisesRegex(ValueError, '无法覆盖升级'):

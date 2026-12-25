@@ -13,6 +13,7 @@ import com.tvbox.android44.R;
 import com.tvbox.android44.common.FocusScaler;
 import com.tvbox.android44.common.PageFocusState;
 import com.tvbox.android44.common.ui.AspectImageView;
+import com.tvbox.android44.data.local.PlatformLiveFavorites;
 import com.tvbox.android44.domain.model.PlatformLive;
 
 import java.util.ArrayList;
@@ -36,9 +37,14 @@ public class PlatformAdapters {
         private final List<PlatformLive.Room> rooms = new ArrayList<PlatformLive.Room>();
         private final Set<String> keys = new HashSet<String>();
         private final OnRoomClick click;
+        private final PlatformLiveFavorites favorites;
+        private final OnRoomClick favoriteClick;
+        private boolean favoritesMode;
 
-        public RoomAdapter(OnRoomClick click) {
+        public RoomAdapter(OnRoomClick click, PlatformLiveFavorites favorites, OnRoomClick favoriteClick) {
             this.click = click;
+            this.favorites = favorites;
+            this.favoriteClick = favoriteClick;
             setHasStableIds(true);
             setStateRestorationPolicy(StateRestorationPolicy.PREVENT_WHEN_EMPTY);
         }
@@ -63,8 +69,16 @@ public class PlatformAdapters {
         }
 
         public void clear() {
+            replaceRooms(java.util.Collections.emptyList(), false);
+        }
+
+        public void replaceRooms(List<PlatformLive.Room> list, boolean favoritesMode) {
             rooms.clear();
             keys.clear();
+            this.favoritesMode = favoritesMode;
+            for (PlatformLive.Room room : list) {
+                if (keys.add(room.dedupeKey())) rooms.add(room);
+            }
             notifyDataSetChanged();
         }
 
@@ -83,7 +97,7 @@ public class PlatformAdapters {
         public void onBindViewHolder(@NonNull final Holder holder, int position) {
             final PlatformLive.Room r = rooms.get(position);
             holder.title.setText(r.title == null || r.title.isEmpty() ? r.roomId : r.title);
-            holder.anchor.setText((r.living ? "直播中" : "未开播")
+            holder.anchor.setText(favoritesMode ? r.anchorName : (r.living ? "直播中" : "未开播")
                     + (r.anchorName == null || r.anchorName.isEmpty() ? "" : " · " + r.anchorName)
                     + (r.viewers >= 0 ? " · " + formatCount(r.viewers) : ""));
             if (r.coverUrl != null && !r.coverUrl.isEmpty()) {
@@ -93,6 +107,7 @@ public class PlatformAdapters {
                         .placeholder(R.drawable.poster_placeholder)
                         .into(holder.cover);
             } else {
+                Glide.with(holder.cover.getContext()).clear(holder.cover);
                 holder.cover.setImageResource(R.drawable.poster_placeholder);
             }
             holder.itemView.setOnClickListener(new View.OnClickListener() {
@@ -101,6 +116,18 @@ public class PlatformAdapters {
                     click.onRoomClick(r);
                 }
             });
+            bindFavorite(holder, r);
+            holder.favorite.setOnClickListener(view -> {
+                favoriteClick.onRoomClick(r);
+                bindFavorite(holder, r);
+            });
+        }
+
+        private void bindFavorite(Holder holder, PlatformLive.Room room) {
+            boolean saved = favorites.contains(room);
+            holder.favorite.setText(saved ? "\u2605" : "\u2606");
+            holder.favorite.setContentDescription(holder.favorite.getResources().getText(
+                    saved ? R.string.platform_favorite_remove : R.string.platform_favorite_add));
         }
 
         private static String formatCount(int n) {
@@ -119,12 +146,14 @@ public class PlatformAdapters {
             final AspectImageView cover;
             final TextView title;
             final TextView anchor;
+            final TextView favorite;
 
             Holder(View itemView) {
                 super(itemView);
                 cover = itemView.findViewById(R.id.room_cover);
                 title = itemView.findViewById(R.id.room_title);
                 anchor = itemView.findViewById(R.id.room_anchor);
+                favorite = itemView.findViewById(R.id.room_favorite);
             }
         }
     }
