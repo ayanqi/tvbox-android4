@@ -33,7 +33,15 @@ jobs:
             python3 "$patch" .
             python3 "$patch" . --apply
           done
-          git diff --check
+          # HLS patches run in the checked-out source root.
+          shopt -s nullglob
+          patches=(patches/0[0-9]_*.py)
+          test "${#patches[@]}" -gt 0
+          for patch in "${patches[@]}"; do
+            python3 "$patch" "$PWD"
+          done
+          git status --short
+          git -c core.whitespace=cr-at-eol diff --check
           grep -q 'LOCAL_CMS_JSON_IMPORT' app/src/main/java/com/tvbox/android44/feature/settings/SettingsFragment.java
           grep -q 'LOCAL_CMS_JSON_IMPORT' app/src/main/java/com/tvbox/android44/data/local/SettingsRepository.java
           grep -q 'HOME_SOURCE_SWITCH' app/src/main/java/com/tvbox/android44/feature/home/HomeFragment.java
