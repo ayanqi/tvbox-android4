@@ -33,7 +33,15 @@ jobs:
             python3 "$patch" .
             python3 "$patch" . --apply
           done
-          git diff --check
+          # 中文备注：在原有两项功能补丁之后，按编号执行 HLS 去广告补丁。
+          shopt -s nullglob
+          hls_patches=(patches/0[0-9]_*.py)
+          test "${#hls_patches[@]}" -gt 0 || { echo "::error::Missing HLS patches"; exit 1; }
+          for patch in "${hls_patches[@]}"; do
+            python3 "$patch" "$PWD"
+          done
+          git status --short
+          git -c core.whitespace=cr-at-eol diff --check
           grep -q 'LOCAL_CMS_JSON_IMPORT' app/src/main/java/com/tvbox/android44/feature/settings/SettingsFragment.java
           grep -q 'LOCAL_CMS_JSON_IMPORT' app/src/main/java/com/tvbox/android44/data/local/SettingsRepository.java
           grep -q 'HOME_SOURCE_SWITCH' app/src/main/java/com/tvbox/android44/feature/home/HomeFragment.java
