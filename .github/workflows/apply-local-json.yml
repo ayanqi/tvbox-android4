@@ -28,20 +28,12 @@ jobs:
         shell: bash
         run: |
           # 补丁1：本地 JSON 导入；补丁2：首页左右切换源。
-          for patch in app/TVBox41_local_json_patch.py app/TVBox41_home_source_patch.py; do
+          for patch in patches/TVBox41_local_json_patch.py patches/TVBox41_home_source_patch.py; do
             test -f "$patch" || { echo "::error::Missing $patch"; exit 1; }
             python3 "$patch" .
             python3 "$patch" . --apply
           done
-          # HLS patches run in the checked-out source root.
-          shopt -s nullglob
-          patches=(patches/0[0-9]_*.py)
-          test "${#patches[@]}" -gt 0
-          for patch in "${patches[@]}"; do
-            python3 "$patch" "$PWD"
-          done
-          git status --short
-          git -c core.whitespace=cr-at-eol diff --check
+          git diff --check
           grep -q 'LOCAL_CMS_JSON_IMPORT' app/src/main/java/com/tvbox/android44/feature/settings/SettingsFragment.java
           grep -q 'LOCAL_CMS_JSON_IMPORT' app/src/main/java/com/tvbox/android44/data/local/SettingsRepository.java
           grep -q 'HOME_SOURCE_SWITCH' app/src/main/java/com/tvbox/android44/feature/home/HomeFragment.java
