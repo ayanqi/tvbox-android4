@@ -100,7 +100,6 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     private Bundle lastHeaderFocus;
     private ApiLine preferredApi;
     private ApiLine activeApi;
-    private List<ApiLine> sourceOptions;
     private boolean sourceReady;
     private boolean reloadOnShow;
     private boolean categoryLoadFailed;
@@ -122,7 +121,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     }
 
     private void restoreHomeState(@Nullable Bundle savedInstanceState) {
-        if (savedInstanceState == null) return;
+        if (savedInstanceState == null || activeApi == null) return;
         boolean sameApi = activeApi.id.equals(savedInstanceState.getString("api"))
                 && (!savedInstanceState.containsKey("source_key")
                     || activeApi.requestKey().equals(savedInstanceState.getString("source_key")));
@@ -422,11 +421,11 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     }
 
     private int columnsForScale() {
-        String f = TvBoxApp.get().settings().fontScale();
-        if (SettingsRepository.FONT_XLARGE.equals(f)) {
+        float scale = com.tvbox.android44.common.FontScale.current();
+        if (scale >= 1.30f) {
             return AppConstants.GRID_COLUMNS_XLARGE;
         }
-        if (SettingsRepository.FONT_LARGE.equals(f)) {
+        if (scale >= 1.10f) {
             return AppConstants.GRID_COLUMNS_LARGE;
         }
         return AppConstants.GRID_COLUMNS_NORMAL;
@@ -437,7 +436,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     private void buildTabs() {
         List<ChipAdapter.Chip> chips = new ArrayList<ChipAdapter.Chip>();
         chips.add(new ChipAdapter.Chip(ALL_ID, "全部", ALL_ID.equals(selectedTab)));
-        if (showDoubanHot) {
+        if (showDoubanHot && activeApi != null) {
             chips.add(new ChipAdapter.Chip(HOT_ID, getString(R.string.home_douban_hot), isHotTab()));
         }
         for (Category c : parentCategories()) {
@@ -624,7 +623,6 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     private void reload(boolean allowBackup) {
         grid.scrollToPosition(0);
         if (adoptLatestSource()) allowBackup = true;
-        sourceOptions = TvBoxApp.get().settings().allApis();
         cancelRequests();
         final int rid = ++requestId;
         page = 1;
@@ -634,6 +632,11 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         pageRetry = false;
         categoryLoadFailed = false;
         adapter.clear();
+        if (activeApi == null) {
+            renderStatus();
+            state.showEmpty(getString(R.string.source_none_enabled_hint));
+            return;
+        }
         state.showLoading(null);
         renderStatus();
         loadCategoryTabs();
@@ -727,7 +730,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     }
 
     private List<ApiLine> backupOrder() {
-        List<ApiLine> sources = sourceOptions;
+        List<ApiLine> sources = TvBoxApp.get().settings().allApis();
         int activeIndex = -1;
         for (int i = 0; i < sources.size(); i++) {
             if (activeApi.id.equals(sources.get(i).id)) {
@@ -748,7 +751,10 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     private void tryBackup(int rid, List<ApiLine> backups, int index) {
         if (index == backups.size()) {
             renderStatus();
-            showHomeError(getString(R.string.home_sources_unavailable), this::retryHome);
+            String message = TvBoxApp.get().settings().useDefaultApis()
+                    ? getString(R.string.home_sources_unavailable)
+                    : getString(R.string.source_no_default_fallback, activeApi.name);
+            showHomeError(message, this::retryHome);
             return;
         }
         ApiLine candidate = backups.get(index);
@@ -795,7 +801,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     private void resetSource(ApiLine api) {
         activeApi = api;
         categories.clear();
-        if (!isHotTab()) selectedTab = ALL_ID;
+        if (api == null || !isHotTab()) selectedTab = ALL_ID;
         selectedSub = ALL_ID;
         clearFilters();
         if (!isHotTab() && !isContinueBookmark()) pendingFocus = null;
@@ -817,15 +823,16 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
 
     private boolean adoptLatestSource() {
         ApiLine latest = TvBoxApp.get().settings().currentApi();
-        if (sameSource(preferredApi, latest) && isConfigured(activeApi)) return false;
+        if (sameSource(preferredApi, latest)
+                && (activeApi == null ? latest == null : isConfigured(activeApi))) return false;
         preferredApi = latest;
         resetSource(latest);
         return true;
     }
 
     private static boolean sameSource(ApiLine first, ApiLine second) {
-        return first.id.equals(second.id) && first.name.equals(second.name)
-                && first.addresses().equals(second.addresses());
+        return first == second || (first != null && second != null && first.id.equals(second.id)
+                && first.name.equals(second.name) && first.addresses().equals(second.addresses()));
     }
 
     private void refreshHomeSource() {
@@ -856,18 +863,23 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
 
     public void onPreferredSourceSelected() {
         reloadOnShow = true;
+        ++requestId;
+        cancelRequests();
         if (!isHidden() && getView() != null) refreshHomeSource();
     }
 
     private void renderStatus() {
         if (sectionTitle != null) sectionTitle.setText(isHotTab() ? R.string.tv_home_hot : R.string.tv_home_latest);
         if (sourceStats != null) {
-            String source = isHotTab() ? getString(R.string.home_douban_hot) : activeApi.name;
-            sourceStats.setText(sourceTotal > 0 && !isHotTab()
-                    ? getString(R.string.tv_home_count, source, sourceTotal, page)
-                    : getString(R.string.tv_home_page, source, page));
+            if (activeApi == null) sourceStats.setText(R.string.source_none_selected);
+            else {
+                String source = isHotTab() ? getString(R.string.home_douban_hot) : activeApi.name;
+                sourceStats.setText(sourceTotal > 0 && !isHotTab()
+                        ? getString(R.string.tv_home_count, source, sourceTotal, page)
+                        : getString(R.string.tv_home_page, source, page));
+            }
         }
-        String text = isHotTab() || activeApi.id.equals(preferredApi.id)
+        String text = isHotTab() || activeApi == null || preferredApi == null || activeApi.id.equals(preferredApi.id)
                 ? null : getString(R.string.home_using_backup, activeApi.name);
         if (homeNotice != null) text = text == null ? homeNotice : text + "\n" + homeNotice;
         if (pageRetry || (categoryLoadFailed && ALL_ID.equals(selectedTab))) {

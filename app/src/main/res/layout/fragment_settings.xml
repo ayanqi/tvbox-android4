@@ -54,6 +54,7 @@
                     style="@style/SettingsGroupTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:id="@+id/settings_group_appearance_title"
                     android:text="@string/appearance" />
 
                 <LinearLayout
@@ -79,6 +80,7 @@
                     style="@style/SettingsGroupTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:id="@+id/settings_group_playback_title"
                     android:text="@string/playback_manager" />
 
                 <LinearLayout
@@ -98,6 +100,12 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="@string/settings_default_intro" />
+
+                    <com.tvbox.android44.feature.settings.SettingsRow
+                        android:id="@+id/settings_outro_skip"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/settings_outro_skip_title" />
 
                     <com.tvbox.android44.feature.settings.SettingsRow
                         android:id="@+id/settings_vod_wait"
@@ -151,6 +159,7 @@
                     style="@style/SettingsGroupTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:id="@+id/settings_group_about_title"
                     android:text="@string/settings_about" />
 
                 <TextView
@@ -160,6 +169,7 @@
                     android:gravity="center_vertical"
                     android:minHeight="52dp"
                     android:padding="14dp"
+                    android:id="@+id/settings_about_qq"
                     android:text="@string/settings_qq_group"
                     android:textColor="@color/text_primary"
                     android:textSize="16sp" />
@@ -204,6 +214,7 @@
                     style="@style/SettingsGroupTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:id="@+id/settings_group_video_title"
                     android:text="@string/settings_video_group" />
 
                 <LinearLayout
@@ -217,6 +228,12 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="@string/settings_home_source" />
+
+                    <com.tvbox.android44.feature.settings.SettingsRow
+                        android:id="@+id/settings_default_apis"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/settings_use_default_sources" />
 
                     <com.tvbox.android44.feature.settings.SettingsRow
                         android:id="@+id/settings_api_manage"
@@ -235,12 +252,14 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="@string/settings_douban_hot" />
+
                 </LinearLayout>
 
                 <TextView
                     style="@style/SettingsGroupTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:id="@+id/settings_group_ai_title"
                     android:text="@string/ai_recommend" />
 
                 <LinearLayout
@@ -272,6 +291,7 @@
                     style="@style/SettingsGroupTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:id="@+id/settings_group_update_title"
                     android:text="@string/version_update" />
 
                 <LinearLayout
@@ -348,30 +368,6 @@
                     android:text="@string/test_service" />
             </LinearLayout>
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/settings_platform"
-                    style="@style/Widget.Tv.NavButton"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:gravity="left|center_vertical"
-                    android:maxLines="1" />
-
-                <TextView
-                    android:id="@+id/settings_platform_test"
-                    style="@style/Widget.Tv.NavButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginLeft="14dp"
-                    android:text="@string/test_service" />
-            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

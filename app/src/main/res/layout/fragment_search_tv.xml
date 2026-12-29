@@ -1,0 +1,78 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal"
+    android:paddingLeft="@dimen/tv_page_gutter" android:paddingRight="@dimen/tv_page_gutter"
+    android:paddingTop="5dp" android:paddingBottom="10dp">
+
+    <ScrollView android:layout_width="0dp" android:layout_weight="46" android:layout_height="match_parent"
+        android:focusable="false" android:scrollbars="none">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical">
+            <com.tvbox.android44.feature.search.TvSearchField android:id="@+id/search_input"
+                android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="43dp"
+                android:textSize="17sp" android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_secondary" android:background="@drawable/bg_nav_button"
+                android:hint="@string/search_input_hint" android:inputType="text" android:singleLine="true"
+                android:paddingLeft="12dp" android:paddingRight="12dp" android:paddingTop="7dp"
+                android:paddingBottom="7dp"/>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="6dp" android:orientation="horizontal">
+                <TextView android:id="@+id/search_phone" style="@style/Widget.Tv.SearchAction"
+                    android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                    android:minHeight="50dp"
+                    android:contentDescription="@string/search_phone_action"/>
+                <TextView android:id="@+id/search_cursor_left" style="@style/Widget.Tv.SearchAction"
+                    android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                    android:minHeight="50dp"
+                    android:layout_marginLeft="4dp" android:text="@string/search_cursor_left_icon"
+                    android:contentDescription="@string/search_cursor_left"/>
+                <TextView android:id="@+id/search_cursor_right" style="@style/Widget.Tv.SearchAction"
+                    android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                    android:minHeight="50dp"
+                    android:layout_marginLeft="4dp" android:text="@string/search_cursor_right_icon"
+                    android:contentDescription="@string/search_cursor_right"/>
+                <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/search_delete_character"
+                    style="@style/Widget.Tv.SearchAction" android:scaleType="center"
+                    android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                    android:minHeight="50dp"
+                    android:layout_marginLeft="4dp" android:contentDescription="@string/search_delete_character"
+                    app:srcCompat="@drawable/tv_ic_backspace"/>
+                <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/search_button"
+                    style="@style/Widget.Tv.SearchAction" android:scaleType="center"
+                    android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                    android:minHeight="50dp"
+                    android:layout_marginLeft="4dp" android:contentDescription="@string/nav_search"
+                    app:srcCompat="@drawable/tv_ic_search"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/search_tv_keyboard" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_marginTop="7dp" android:orientation="vertical"/>
+        </LinearLayout>
+    </ScrollView>
+
+    <View android:layout_width="1dp" android:layout_height="match_parent"
+        android:layout_marginLeft="12dp" android:layout_marginRight="12dp" android:background="@color/divider"/>
+
+    <LinearLayout android:layout_width="0dp" android:layout_weight="54" android:layout_height="match_parent"
+        android:orientation="vertical">
+        <LinearLayout android:id="@+id/search_title_suggestions" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+            <TextView style="@style/Widget.Tv.SectionHeading" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:text="@string/search_title_suggestions_label"/>
+            <ScrollView android:id="@+id/search_title_suggestion_scroll" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:scrollbars="none" android:focusable="false">
+                <LinearLayout android:id="@+id/search_title_suggestion_items" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:orientation="vertical"/>
+            </ScrollView>
+        </LinearLayout>
+        <TextView style="@style/Widget.Tv.SectionHeading" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="6dp" android:text="@string/tv_result_title"/>
+        <TextView android:id="@+id/search_status" style="@style/Widget.Tv.Metadata"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone"/>
+        <com.tvbox.android44.common.StateLayout android:id="@+id/search_state" android:layout_width="match_parent"
+            android:layout_height="0dp" android:layout_weight="1">
+            <androidx.recyclerview.widget.RecyclerView android:id="@+id/search_grid" android:layout_width="match_parent"
+                android:layout_height="match_parent" android:clipToPadding="false" android:scrollbars="none"/>
+        </com.tvbox.android44.common.StateLayout>
+    </LinearLayout>
+</LinearLayout>

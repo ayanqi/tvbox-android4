@@ -47,9 +47,10 @@ import static org.junit.Assert.*;
 @LooperMode(LooperMode.Mode.PAUSED)
 public class NavigationStateTest {
     public static class LocalApplication extends TvBoxApp {
-        private TestSettings testSettings;
+        private SettingsRepository testSettings;
         private MovieRepository testMovies;
         private MultiSourceSearch testSearch;
+        private TitleSuggestionRepository testTitleSuggestions;
         private DoubanRepository testDouban;
         private volatile List<WatchHistoryItem> historyItems = Collections.emptyList();
         private HistoryStore testHistory;
@@ -57,13 +58,20 @@ public class NavigationStateTest {
             configure(new ApiLine("local", "测试源", url, false));
         }
         void configure(ApiLine... sources) {
-            testSettings = new TestSettings(sources);
+            configure(new TestSettings(sources));
+        }
+        void configure(SettingsRepository settings) {
+            testSettings = settings;
             testMovies = new MovieRepository(executors().network(), executors().sourceRequests());
             testSearch = new MultiSourceSearch(executors().network(), testMovies, testSettings);
         }
         @Override public SettingsRepository settings() { return testSettings == null ? super.settings() : testSettings; }
         @Override public MovieRepository movies() { return testMovies == null ? super.movies() : testMovies; }
         @Override public MultiSourceSearch search() { return testSearch == null ? super.search() : testSearch; }
+        @Override public TitleSuggestionRepository titleSuggestions() {
+            if (testTitleSuggestions == null) throw new IllegalStateException("Missing local suggestion fixture");
+            return testTitleSuggestions;
+        }
         void configureHotFeed(DoubanClient client) {
             testDouban = new DoubanRepository(executors().network(), this, client);
         }
@@ -79,11 +87,17 @@ public class NavigationStateTest {
             return testHistory;
         }
     }
+    public static class MenuHintSearchFragment extends SearchFragment {
+        int opened;
+        @Override public void openPhoneSearch() { opened++; }
+    }
     private MockWebServer server;
     private ActivityController<MainActivity> controller;
     @Before public void setUp() throws Exception {
         server = new MockWebServer(); server.start();
-        ((LocalApplication) RuntimeEnvironment.getApplication()).configure(server.url("/api/").toString());
+        LocalApplication app = (LocalApplication) RuntimeEnvironment.getApplication();
+        app.configure(server.url("/api/").toString());
+        app.testTitleSuggestions = TitleSuggestionRepositoryTest.fixture(server.url("/suggest/"));
         server.setDispatcher(new Dispatcher() {
             public MockResponse dispatch(RecordedRequest request) {
                 return new MockResponse().setBody("{\"page\":1,\"pagecount\":1,\"total\":2,\"class\":["
@@ -569,6 +583,47 @@ public class NavigationStateTest {
         assertFalse(reopened.isRunning());
     }
 
+    @Test @Config(sdk = {16, 28})
+    public void phoneSearchMenuHintSharesStylingAndSettingWithoutDisablingShortcut() {
+        MainActivity activity = controller.get();
+        MenuHintSearchFragment search = new MenuHintSearchFragment();
+        activity.getSupportFragmentManager().beginTransaction()
+                .add(R.id.content, search, "SEARCH").hide(search).commitNow();
+        showSearchPage();
+        android.widget.TextView button = activity.findViewById(R.id.search_phone);
+        String label = activity.getString(R.string.search_phone_action);
+        String key = activity.getString(R.string.search_phone_menu_shortcut);
+        android.text.Spanned text = (android.text.Spanned) button.getText();
+        assertEquals(label + " " + key, text.toString());
+        android.text.style.RelativeSizeSpan size = text.getSpans(0, text.length(),
+                android.text.style.RelativeSizeSpan.class)[0];
+        android.text.style.ForegroundColorSpan color = text.getSpans(0, text.length(),
+                android.text.style.ForegroundColorSpan.class)[0];
+        assertEquals(0.75f, size.getSizeChange(), 0f);
+        assertEquals(activity.getResources().getColor(R.color.accent), color.getForegroundColor());
+        assertEquals(label.length() + 1, text.getSpanStart(size));
+        assertEquals(text.getSpanStart(size), text.getSpanStart(color));
+        assertEquals(text.length(), text.getSpanEnd(size));
+        assertEquals(text.length(), text.getSpanEnd(color));
+
+        activity.selectTab(MainActivity.Tab.SETTINGS, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        activity.findViewById(R.id.settings_shortcut_hints).performClick();
+        showSearchPage();
+        assertSame(button, activity.findViewById(R.id.search_phone));
+        assertEquals(label, button.getText().toString());
+        searchKey(activity, KeyEvent.KEYCODE_MENU);
+        assertEquals(1, search.opened);
+        assertTrue(button.performClick());
+        assertEquals(2, search.opened);
+
+        activity.selectTab(MainActivity.Tab.SETTINGS, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        activity.findViewById(R.id.settings_shortcut_hints).performClick();
+        showSearchPage();
+        assertEquals(label + " " + key, button.getText().toString());
+    }
+
     private static ConfigHttpServer openLoopbackSearch(SearchFragment search) {
         assertTrue("Search fragment must be resumed before opening a session", search.isResumed());
         org.robolectric.util.ReflectionHelpers.callInstanceMethod(search, "openPhoneSearchAt",
@@ -681,6 +736,61 @@ public class NavigationStateTest {
                 controller.get().getResources().getConfiguration().fontScale, 0.001f);
     }
 
+    @Test @Config(sdk = {16, 19, 28}, qualifiers = "w960dp-h540dp-land")
+    public void fontSizeButtonsAdjustScaleAndPersistNormalDefault() throws Exception {
+        MainActivity activity = controller.get();
+        activity.selectTab(MainActivity.Tab.SETTINGS, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        SettingsRepository settings = TvBoxApp.get().settings();
+        assertEquals(16, settings.fontSizeSp());
+
+        View minus = activity.findViewById(R.id.settings_font_minus);
+        View plus = activity.findViewById(R.id.settings_font_plus);
+        assertNotNull(minus);
+        assertNotNull(plus);
+        assertTrue(minus.isFocusable());
+        assertTrue(plus.isFocusable());
+        assertTrue(minus.requestFocus());
+        plus.performClick();
+        assertEquals(17, settings.fontSizeSp());
+        assertTrue(activity.findViewById(R.id.settings_font).getContentDescription().toString().contains("17sp"));
+    }
+
+    @Test @Config(sdk = {16, 28}, qualifiers = "w960dp-h540dp-land")
+    public void fontSizeStepperLimitsKeepRemoteFocusReachable() {
+        SettingsRepository settings = TvBoxApp.get().settings();
+        settings.setFontSizeSp(SettingsRepository.FONT_SIZE_MIN_SP);
+        rebuildActivity();
+        MainActivity activity = controller.get();
+        activity.selectTab(MainActivity.Tab.SETTINGS, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+
+        View minus = activity.findViewById(R.id.settings_font_minus);
+        View plus = activity.findViewById(R.id.settings_font_plus);
+        assertFalse(minus.isEnabled());
+        assertTrue(plus.isEnabled());
+        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_font_plus);
+        direction(KeyEvent.KEYCODE_DPAD_LEFT, R.id.settings_category_appearance);
+
+        settings.setFontSizeSp(SettingsRepository.FONT_SIZE_MAX_SP);
+        rebuildActivity();
+        activity = controller.get();
+        activity.selectTab(MainActivity.Tab.SETTINGS, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        assertTrue(activity.findViewById(R.id.settings_font_minus).isEnabled());
+        assertFalse(activity.findViewById(R.id.settings_font_plus).isEnabled());
+        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_font_minus);
+        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_font_minus);
+        direction(KeyEvent.KEYCODE_DPAD_LEFT, R.id.settings_category_appearance);
+    }
+
+    private void rebuildActivity() {
+        Bundle saved = new Bundle();
+        controller.saveInstanceState(saved).pause().stop().destroy();
+        controller = Robolectric.buildActivity(MainActivity.class)
+                .create(saved).start().resume().postResume().visible();
+    }
+
     @Test @Config(sdk = {16, 19, 23, 28})
     public void settingsOnlyKeepsQrConfigurationAndManagementEntries() {
         controller.get().selectTab(MainActivity.Tab.SETTINGS, true);
@@ -693,6 +803,7 @@ public class NavigationStateTest {
             assertTrue(id == 0 || settings.findViewById(id) == null);
         }
         assertTrue(settings.findViewById(R.id.settings_api_manage).isFocusable());
+        assertTrue(settings.findViewById(R.id.settings_default_apis).isFocusable());
         assertTrue(settings.findViewById(R.id.settings_api_qr).isFocusable());
         assertTrue(settings.findViewById(R.id.settings_ai_qr).isFocusable());
         assertTrue(settings.findViewById(R.id.settings_ai_key).isFocusable());
@@ -735,14 +846,15 @@ public class NavigationStateTest {
                 .findFragmentByTag("SETTINGS").getView();
         assertNotNull(settings);
 
-        assertTrue(settings.findViewById(R.id.settings_font).requestFocus());
+        assertTrue(settings.findViewById(R.id.settings_font_minus).requestFocus());
         direction(KeyEvent.KEYCODE_DPAD_UP, R.id.settings_back_home);
         direction(KeyEvent.KEYCODE_DPAD_UP, R.id.nav_settings);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_back_home);
-        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_font);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_font_minus);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_shortcut_hints);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_auto_line);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_intro_skip);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_outro_skip);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_vod_wait);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_vod_ad_skip);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_decoder_mode);
@@ -752,6 +864,7 @@ public class NavigationStateTest {
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_stats);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_stats_clear);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_default_apis);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api_manage);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api_qr);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_douban_hot);
@@ -769,23 +882,27 @@ public class NavigationStateTest {
     }
 
     @Test @Config(sdk = {16, 28}, qualifiers = "w960dp-h540dp-land")
-    public void wideSettingsMovesWithinColumnsAndOnlyCrossesWithHorizontalKeys() {
+    public void wideSettingsChangesCategoryAndFocusesOnlyItsRows() {
         MainActivity activity = controller.get();
         activity.selectTab(MainActivity.Tab.SETTINGS, true);
         activity.getSupportFragmentManager().executePendingTransactions();
-        android.widget.LinearLayout columns = activity.findViewById(R.id.settings_columns);
-        assertEquals(android.widget.LinearLayout.HORIZONTAL, columns.getOrientation());
-        columns.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        columns.layout(0, 0, 900, columns.getMeasuredHeight());
-        assertTrue(activity.findViewById(R.id.settings_font).requestFocus());
+        assertTrue(activity.findViewById(R.id.settings_category_appearance).requestFocus());
+        assertTrue(activity.findViewById(R.id.settings_font).isShown());
+        assertFalse(activity.findViewById(R.id.settings_api).isShown());
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_category_playback);
+        assertTrue(activity.findViewById(R.id.settings_outro_skip).isShown());
+        assertFalse(activity.findViewById(R.id.settings_font).isShown());
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_category_video);
         direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_api);
-        direction(KeyEvent.KEYCODE_DPAD_LEFT, R.id.settings_font);
-        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_api);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_default_apis);
+        direction(KeyEvent.KEYCODE_DPAD_LEFT, R.id.settings_category_video);
+        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_default_apis);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api_manage);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api_qr);
-        assertTrue(activity.findViewById(R.id.settings_stats_clear).requestFocus());
-        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_stats_clear);
+        direction(KeyEvent.KEYCODE_DPAD_LEFT, R.id.settings_category_video);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_category_ai);
+        assertFalse(activity.findViewById(R.id.settings_api_qr).isShown());
+        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_ai_provider);
     }
 
     private void direction(int code, int target) {
@@ -794,6 +911,394 @@ public class NavigationStateTest {
                 controller.get().dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code)));
         controller.get().dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
         assertTrue(controller.get().findViewById(target).hasFocus());
+    }
+
+    @Test @Config(sdk = {16, 28})
+    public void titleSuggestionsDebounceAndDpadSelectionSearchesImmediately() throws Exception {
+        List<String> suggestionQueries = Collections.synchronizedList(new ArrayList<>());
+        List<String> searches = Collections.synchronizedList(new ArrayList<>());
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                if ("/suggest/".equals(request.getRequestUrl().encodedPath())) {
+                    suggestionQueries.add(request.getRequestUrl().queryParameter("key"));
+                    return suggestionResponse("阿甘正传", "阿甘正传（普通话）");
+                }
+                String query = request.getRequestUrl().queryParameter("wd");
+                if (query != null) searches.add(query);
+                return homeMovies();
+            }
+        });
+        MainActivity activity = showSearchPage();
+        EditText input = activity.findViewById(R.id.search_input);
+        View section = activity.findViewById(R.id.search_title_suggestions);
+        android.widget.LinearLayout items = activity.findViewById(R.id.search_title_suggestion_items);
+        input.setText("A");
+        idleSearchTime(299);
+        assertTrue(suggestionQueries.isEmpty());
+        input.setText("AGZZ");
+        assertEquals(View.GONE, section.getVisibility());
+        idleSearchTime(300);
+        await(() -> section.getVisibility() == View.VISIBLE);
+        assertEquals(Collections.singletonList("AGZZ"), suggestionQueries);
+        assertEquals(2, items.getChildCount());
+        assertTrue(input.requestFocus());
+        searchKey(activity, KeyEvent.KEYCODE_DPAD_DOWN);
+        assertTrue(items.getChildAt(0).hasFocus());
+        searchKey(activity, KeyEvent.KEYCODE_DPAD_RIGHT);
+        assertTrue(items.getChildAt(1).hasFocus());
+        searchKey(activity, KeyEvent.KEYCODE_DPAD_UP);
+        assertTrue(input.hasFocus());
+        searchKey(activity, KeyEvent.KEYCODE_DPAD_DOWN);
+        searchKey(activity, KeyEvent.KEYCODE_DPAD_CENTER);
+        assertEquals("阿甘正传", input.getText().toString());
+        assertEquals(View.GONE, section.getVisibility());
+        await(() -> !searches.isEmpty());
+        idleSearchTime(400);
+        assertEquals(Collections.singletonList("AGZZ"), suggestionQueries);
+        assertEquals(Collections.singletonList("阿甘正传"), searches);
+    }
+
+    @Test @Config(sdk = {16, 28}, qualifiers = "w1066dp-h576dp-land-finger")
+    public void wideTouchscreenSearchShowsSplitKeyboardAndStillSupportsIme() {
+        MainActivity activity = showSearchPage();
+        assertNotNull(activity.findViewById(R.id.search_tv_keyboard));
+        assertEquals(View.GONE, activity.findViewById(R.id.nav_search).getVisibility());
+        EditText input = activity.findViewById(R.id.search_input);
+        assertNotNull(input.onCreateInputConnection(new android.view.inputmethod.EditorInfo()));
+    }
+
+    @Test @Config(sdk = {16, 28}, qualifiers = "w799dp-h360dp-land-finger")
+    public void narrowLandscapeTouchscreenKeepsOriginalSearchAndIme() {
+        MainActivity activity = showSearchPage();
+        assertNull(activity.findViewById(R.id.search_tv_keyboard));
+        assertEquals(View.VISIBLE, activity.findViewById(R.id.nav_search).getVisibility());
+        EditText input = activity.findViewById(R.id.search_input);
+        assertNotNull(input.onCreateInputConnection(new android.view.inputmethod.EditorInfo()));
+    }
+
+    @Test @Config(sdk = {16, 28}, qualifiers = "w640dp-h360dp-land-television-notouch")
+    public void tvSearchKeyboardEditsAtCaretAndSelectsVerticalSuggestions() throws Exception {
+        List<String> searches = Collections.synchronizedList(new ArrayList<>());
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                if ("/suggest/".equals(request.getRequestUrl().encodedPath())) {
+                    return suggestionResponse("阿甘正传", "阿甘正传（普通话）");
+                }
+                String query = request.getRequestUrl().queryParameter("wd");
+                if (query != null) searches.add(query);
+                return homeMovies();
+            }
+        });
+        MainActivity activity = showSearchPage();
+        View root = activity.getSupportFragmentManager().findFragmentByTag("SEARCH").requireView();
+        android.widget.LinearLayout keyboard = root.findViewById(R.id.search_tv_keyboard);
+        assertNotNull(keyboard);
+        assertEquals(View.GONE, activity.findViewById(R.id.nav_search).getVisibility());
+        StringBuilder keys = new StringBuilder();
+        for (int row = 0; row < keyboard.getChildCount(); row++) {
+            android.widget.LinearLayout line = (android.widget.LinearLayout) keyboard.getChildAt(row);
+            assertEquals(new int[]{9, 9, 8, 10}[row], line.getChildCount());
+            for (int col = 0; col < line.getChildCount(); col++) {
+                keys.append(((android.widget.TextView) line.getChildAt(col)).getText());
+            }
+        }
+        assertEquals("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", keys.toString());
+        android.view.ViewGroup actions = (android.view.ViewGroup) root.findViewById(R.id.search_phone).getParent();
+        assertEquals(5, actions.getChildCount());
+        assertEquals(R.id.search_phone, actions.getChildAt(0).getId());
+        assertEquals(R.id.search_cursor_left, actions.getChildAt(1).getId());
+        assertEquals(R.id.search_cursor_right, actions.getChildAt(2).getId());
+        assertEquals(R.id.search_delete_character, actions.getChildAt(3).getId());
+        assertEquals(R.id.search_button, actions.getChildAt(4).getId());
+        for (int i = 0; i < actions.getChildCount(); i++) {
+            assertEquals(1f, ((android.widget.LinearLayout.LayoutParams) actions.getChildAt(i).getLayoutParams()).weight, 0f);
+        }
+
+        EditText input = root.findViewById(R.id.search_input);
+        assertNull(input.onCreateInputConnection(new android.view.inputmethod.EditorInfo()));
+        input.setText("AZ");
+        input.setSelection(input.length());
+        assertTrue(input.requestFocus());
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.search_phone);
+        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.search_cursor_left);
+        searchKey(activity, KeyEvent.KEYCODE_DPAD_CENTER);
+        assertEquals(1, input.getSelectionStart());
+        View firstRow = keyboard.getChildAt(0);
+        View insertC = ((android.view.ViewGroup) firstRow).getChildAt(2);
+        searchKey(activity, KeyEvent.KEYCODE_DPAD_DOWN);
+        assertTrue(insertC.hasFocus());
+        searchKey(activity, KeyEvent.KEYCODE_DPAD_CENTER);
+        assertEquals("ACZ", input.getText().toString());
+        assertEquals(2, input.getSelectionStart());
+        assertTrue(root.findViewById(R.id.search_delete_character).requestFocus());
+        searchKey(activity, KeyEvent.KEYCODE_DPAD_CENTER);
+        assertEquals("AZ", input.getText().toString());
+        direction(KeyEvent.KEYCODE_DPAD_LEFT, R.id.search_cursor_right);
+        searchKey(activity, KeyEvent.KEYCODE_DPAD_CENTER);
+        assertEquals(2, input.getSelectionStart());
+
+        input.setText("A\uD83D\uDE42Z");
+        input.setSelection(3);
+        assertTrue(root.findViewById(R.id.search_delete_character).performClick());
+        assertEquals("AZ", input.getText().toString());
+        assertEquals(1, input.getSelectionStart());
+        idleSearchTime(300);
+        View section = root.findViewById(R.id.search_title_suggestions);
+        await(() -> section.getVisibility() == View.VISIBLE);
+        android.widget.TextView heading = (android.widget.TextView) ((android.view.ViewGroup) section).getChildAt(0);
+        assertEquals("片名联想", heading.getText().toString());
+        android.widget.LinearLayout suggestions = root.findViewById(R.id.search_title_suggestion_items);
+        assertTrue(root.findViewById(R.id.search_button).requestFocus());
+        searchKey(activity, KeyEvent.KEYCODE_DPAD_RIGHT);
+        assertTrue(suggestions.getChildAt(0).hasFocus());
+        searchKey(activity, KeyEvent.KEYCODE_DPAD_DOWN);
+        assertTrue(suggestions.getChildAt(1).hasFocus());
+        searchKey(activity, KeyEvent.KEYCODE_DPAD_LEFT);
+        assertTrue(root.findViewById(R.id.search_button).hasFocus());
+        searchKey(activity, KeyEvent.KEYCODE_DPAD_RIGHT);
+        searchKey(activity, KeyEvent.KEYCODE_DPAD_CENTER);
+        await(() -> searches.size() == 1);
+        assertEquals(Collections.singletonList("阿甘正传"), searches);
+        assertEquals(View.GONE, section.getVisibility());
+        assertEquals(View.VISIBLE, keyboard.getVisibility());
+        activity.selectTab(MainActivity.Tab.HOME, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        assertEquals(View.VISIBLE, activity.findViewById(R.id.nav_search).getVisibility());
+    }
+
+    @Test @Config(sdk = {16, 28}, qualifiers = "w960dp-h540dp-land-television")
+    public void searchShortcutsShareTheHeaderAndKeepTitleState() {
+        MainActivity activity = showSearchPage();
+        View header = activity.findViewById(R.id.search_workspace_header);
+        EditText input = activity.findViewById(R.id.search_input);
+        input.setText("XJ");
+        assertTrue(input.requestFocus());
+        direction(KeyEvent.KEYCODE_DPAD_UP, R.id.search_tab_title);
+        assertTrue(activity.findViewById(R.id.search_tab_title).isSelected());
+        assertTrue(input.requestFocus());
+        searchKey(activity, KeyEvent.KEYCODE_3);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        assertTrue(header.isShown());
+        assertTrue(activity.findViewById(R.id.search_tab_ai).isSelected());
+        assertTrue(activity.findViewById(R.id.recommend_input).isShown()
+                || activity.findViewById(R.id.recommend_setup).isShown());
+        searchKey(activity, KeyEvent.KEYCODE_2);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        assertSame(header, activity.findViewById(R.id.search_workspace_header));
+        assertTrue(activity.findViewById(R.id.search_tab_title).isSelected());
+        assertEquals("XJ", input.getText().toString());
+    }
+
+    @Test @Config(sdk = {16, 28})
+    public void titleSuggestionsDiscardLateResponsesOnSameWordAndWhenLeavingSearch() throws Exception {
+        java.util.concurrent.CountDownLatch oldStarted = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseOld = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch oldReleased = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch leaveStarted = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseLeave = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger count = new java.util.concurrent.atomic.AtomicInteger();
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) throws InterruptedException {
+                if (!"/suggest/".equals(request.getRequestUrl().encodedPath())) return homeMovies();
+                if ("leave".equals(request.getRequestUrl().queryParameter("key"))) {
+                    leaveStarted.countDown();
+                    releaseLeave.await(4, TimeUnit.SECONDS);
+                    return suggestionResponse("离开后结果");
+                }
+                if (count.incrementAndGet() == 1) {
+                    oldStarted.countDown();
+                    releaseOld.await(4, TimeUnit.SECONDS);
+                    oldReleased.countDown();
+                    return suggestionResponse("过期候选");
+                }
+                return suggestionResponse("最新候选");
+            }
+        });
+        try {
+            MainActivity activity = showSearchPage();
+            EditText input = activity.findViewById(R.id.search_input);
+            View section = activity.findViewById(R.id.search_title_suggestions);
+            android.widget.LinearLayout items = activity.findViewById(R.id.search_title_suggestion_items);
+            input.setText("A");
+            idleSearchTime(300);
+            assertTrue(oldStarted.await(2, TimeUnit.SECONDS));
+            input.setText("AGZZ");
+            input.setText("A");
+            idleSearchTime(300);
+            await(() -> items.getChildCount() == 1);
+            releaseOld.countDown();
+            assertTrue(oldReleased.await(2, TimeUnit.SECONDS));
+            idleSearchTime(400);
+            assertEquals("最新候选", ((android.widget.TextView) items.getChildAt(0)).getText());
+            input.setText("leave");
+            idleSearchTime(300);
+            assertTrue(leaveStarted.await(2, TimeUnit.SECONDS));
+            activity.selectTab(MainActivity.Tab.HOME, true);
+            activity.getSupportFragmentManager().executePendingTransactions();
+            releaseLeave.countDown();
+            showSearchPage();
+            idleSearchTime(400);
+            assertEquals(View.GONE, section.getVisibility());
+            assertEquals("leave", input.getText().toString());
+            input.setText("pending");
+            controller.pause().stop();
+            idleSearchTime(400);
+            assertEquals(2, count.get());
+            assertEquals(View.GONE, section.getVisibility());
+            controller.restart().start().resume().visible();
+        } finally {
+            releaseOld.countDown();
+            releaseLeave.countDown();
+        }
+    }
+
+    @Test public void titleSuggestionsIgnoreOldOffSettingButNeverLookUpPresetQueries() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger suggestions = new java.util.concurrent.atomic.AtomicInteger();
+        List<String> searches = Collections.synchronizedList(new ArrayList<>());
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                if ("/suggest/".equals(request.getRequestUrl().encodedPath())) {
+                    suggestions.incrementAndGet();
+                    return suggestionResponse("阿甘正传");
+                }
+                String query = request.getRequestUrl().queryParameter("wd");
+                if (query != null) searches.add(query);
+                return homeMovies();
+            }
+        });
+        MainActivity activity = showSearchPage();
+        SearchFragment search = (SearchFragment) activity.getSupportFragmentManager().findFragmentByTag("SEARCH");
+        search.presetQuery("推荐片名");
+        await(() -> searches.contains("推荐片名"));
+        idleSearchTime(400);
+        assertEquals(0, suggestions.get());
+
+        activity.selectTab(MainActivity.Tab.SETTINGS, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        assertEquals(0, activity.getResources().getIdentifier(
+                "settings_title_suggestions", "id", activity.getPackageName()));
+        activity.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE).edit()
+                .putBoolean("title_suggestions", false).apply();
+        showSearchPage();
+        EditText input = activity.findViewById(R.id.search_input);
+        input.setText("AGZZ");
+        idleSearchTime(300);
+        View section = activity.findViewById(R.id.search_title_suggestions);
+        await(() -> section.getVisibility() == View.VISIBLE);
+        assertEquals(1, suggestions.get());
+        activity.findViewById(R.id.search_button).performClick();
+        await(() -> searches.contains("AGZZ"));
+        assertEquals(1, suggestions.get());
+        assertEquals(View.GONE, section.getVisibility());
+    }
+
+    private MainActivity showSearchPage() {
+        MainActivity activity = controller.get();
+        activity.selectTab(MainActivity.Tab.SEARCH, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        return activity;
+    }
+
+    private static MockResponse suggestionResponse(String... titles) {
+        com.google.gson.JsonArray data = new com.google.gson.JsonArray();
+        for (String title : titles) {
+            com.google.gson.JsonObject entry = new com.google.gson.JsonObject();
+            entry.addProperty("name", title);
+            data.add(entry);
+        }
+        return new MockResponse().setBody("{\"code\":\"A00000\",\"data\":" + data + "}");
+    }
+
+    private static void idleSearchTime(long millis) {
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(millis));
+    }
+
+    private static void searchKey(MainActivity activity, int code) {
+        activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
+        activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
+    }
+
+    @Test @Config(sdk = {16, 28})
+    public void customOnlyHomeBackupSearchAndBenchmarkNeverQueryDefaultSource() throws Exception {
+        controller.pause().stop().destroy();
+        LocalApplication app = (LocalApplication) TvBoxApp.get();
+        ApiLine defaultLine = new ApiLine("liangzi", "Default", server.url("/default/").toString(), true);
+        org.robolectric.util.ReflectionHelpers.setField(app.sourceCatalog(), "defaults",
+                Collections.singletonList(defaultLine));
+        SettingsRepository settings = new SettingsRepository(app, app.sourceCatalog());
+        ApiLine first = settings.addCustomApi("First", server.url("/first/").toString());
+        ApiLine second = settings.addCustomApi("Second", server.url("/second/").toString());
+        settings.setUseDefaultApis(false);
+        app.configure(settings);
+        java.util.concurrent.atomic.AtomicInteger defaultRequests = new java.util.concurrent.atomic.AtomicInteger();
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                String path = request.getRequestUrl().encodedPath();
+                if ("/default/".equals(path)) defaultRequests.incrementAndGet();
+                if ("/first/".equals(path) && request.getRequestUrl().queryParameter("wd") == null) {
+                    return new MockResponse().setResponseCode(503);
+                }
+                return homeMovies();
+            }
+        });
+        controller = Robolectric.buildActivity(MainActivity.class).create().start().resume().postResume().visible();
+        MainActivity activity = controller.get();
+        HomeFragment home = (HomeFragment) activity.getSupportFragmentManager().findFragmentByTag("HOME");
+        await(() -> {
+            Bundle state = new Bundle();
+            home.onSaveInstanceState(state);
+            return second.id.equals(state.getString("api"));
+        });
+        assertEquals(first.id, settings.currentApi().id);
+
+        activity.selectTab(MainActivity.Tab.SEARCH, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        EditText input = activity.findViewById(R.id.search_input);
+        input.setText("测试影片");
+        activity.findViewById(R.id.search_button).performClick();
+        RecyclerView results = activity.findViewById(R.id.search_grid);
+        await(() -> results.getAdapter().getItemCount() == 1);
+        android.widget.TextView status = activity.findViewById(R.id.search_status);
+        await(() -> status.getText().toString().contains("2/2"));
+
+        activity.selectTab(MainActivity.Tab.SETTINGS, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        activity.findViewById(R.id.settings_api).performClick();
+        android.app.Dialog picker = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        android.widget.ListView list = picker.findViewById(R.id.source_picker_list);
+        assertEquals(2, list.getAdapter().getCount());
+        picker.findViewById(R.id.source_picker_scan).performClick();
+        await(() -> picker.findViewById(R.id.source_picker_progress).getVisibility() == View.GONE);
+        assertEquals(second.id, ((ApiLine) list.getAdapter().getItem(0)).id);
+        picker.findViewById(R.id.source_picker_back).performClick();
+        assertEquals(0, defaultRequests.get());
+
+        settings.removeCustomApi(first.id);
+        assertEquals(second.id, settings.currentApi().id);
+        settings.removeCustomApi(second.id);
+        activity.onVodSourcesChanged();
+        assertNull(settings.currentApi());
+        activity.selectTab(MainActivity.Tab.HOME, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        android.widget.TextView homeMessage = home.requireView().findViewById(R.id.state_message);
+        assertEquals(activity.getString(R.string.source_none_enabled_hint), homeMessage.getText());
+        activity.selectTab(MainActivity.Tab.SEARCH, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        View searchView = activity.getSupportFragmentManager().findFragmentByTag("SEARCH").requireView();
+        android.widget.TextView searchMessage = searchView.findViewById(R.id.state_message);
+        assertEquals(activity.getString(R.string.source_none_enabled_hint), searchMessage.getText());
+        assertEquals(0, results.getAdapter().getItemCount());
+        assertEquals(0, defaultRequests.get());
+
+        activity.selectTab(MainActivity.Tab.SETTINGS, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        View toggle = activity.findViewById(R.id.settings_default_apis);
+        assertTrue(toggle.performClick());
+        assertTrue(settings.useDefaultApis());
+        assertEquals(defaultLine.id, settings.currentApi().id);
+        activity.selectTab(MainActivity.Tab.HOME, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        await(() -> defaultRequests.get() > 0);
     }
 
     @Test @Config(sdk = {16, 28})

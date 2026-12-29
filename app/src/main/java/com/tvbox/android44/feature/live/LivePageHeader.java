@@ -28,7 +28,10 @@ public final class LivePageHeader {
         backButton.setOnClickListener(view -> back.run());
         TextView source = activity.findViewById(R.id.live_browse_source);
         source.setText(addressLabel);
-        source.setOnClickListener(view -> editAddress.run());
+        if (editAddress == null) {
+            source.setClickable(false);
+            source.setFocusable(false);
+        } else source.setOnClickListener(view -> editAddress.run());
     }
 
     public static void editAddress(AppCompatActivity activity, @StringRes int title, String address,

@@ -44,13 +44,21 @@ public class SettingsRepository {
     public static final String FONT_NORMAL = "normal";
     public static final String FONT_LARGE = "large";
     public static final String FONT_XLARGE = "xlarge";
+    /** 用户可调字号范围（sp）；16sp 即原有正常字号。 */
+    public static final int FONT_SIZE_MIN_SP = 8;
+    public static final int FONT_SIZE_MAX_SP = 40;
+    public static final int FONT_SIZE_STEP_SP = 1;
+    public static final int FONT_SIZE_DEFAULT_SP = 16;
 
     private static final String PREFS = "settings";
     private static final String KEY_CURRENT_API = "current_api_id";
+    private static final String KEY_USE_DEFAULT_APIS = "use_default_apis";
     private static final String KEY_HOME_SOURCE_PROMPT_HANDLED = "home_source_prompt_handled";
     private static final String KEY_CUSTOM_APIS = "custom_apis";
     private static final String KEY_LEGACY_THEME = "theme";
     private static final String KEY_FONT = "font";
+    private static final String KEY_FONT_SIZE_SP = "font_size_sp";
+    private static final String KEY_LEGACY_FONT_SCALE_PERCENT = "font_scale_percent";
     private static final String KEY_AI_PROVIDER = "ai_provider";
     private static final String KEY_CUSTOM_AI_BASE = "ai_custom_base";
     private static final String KEY_AI_MODEL = "ai_model";
@@ -68,7 +76,6 @@ public class SettingsRepository {
     public static final int MAX_INTRO_SKIP_SECONDS = 600;
     private static final String KEY_CHECK_UPDATE = "check_update_on_start";
     private static final String KEY_IPTV_URL = "iptv_url";
-    private static final String KEY_PLATFORM_URL = "platform_live_url";
 
     private final SharedPreferences prefs;
     private final VideoSourceCatalogRepository catalog;
@@ -100,10 +107,25 @@ public class SettingsRepository {
 
     // ===== 视频来源 =====
 
-    /** 全部可用来源：内置在前 + 自定义在后。 */
+    public boolean useDefaultApis() {
+        return prefs.getBoolean(KEY_USE_DEFAULT_APIS, true);
+    }
+
+    public synchronized void setUseDefaultApis(boolean enabled) {
+        SharedPreferences.Editor edit = prefs.edit().putBoolean(KEY_USE_DEFAULT_APIS, enabled);
+        saveResolvedApi(edit, enabledApis(enabled, customApis()));
+        edit.apply();
+    }
+
+    /** The shared set of enabled VOD sources, in selection order. */
     public List<ApiLine> allApis() {
-        List<ApiLine> all = catalog == null ? BuiltInSources.all() : new ArrayList<>(catalog.defaults());
-        all.addAll(customApis());
+        return enabledApis(useDefaultApis(), customApis());
+    }
+
+    private List<ApiLine> enabledApis(boolean useDefaults, List<ApiLine> customs) {
+        List<ApiLine> all = new ArrayList<>();
+        if (useDefaults) all.addAll(catalog == null ? BuiltInSources.all() : catalog.defaults());
+        all.addAll(customs);
         return all;
     }
 
@@ -119,16 +141,29 @@ public class SettingsRepository {
         return new ArrayList<ApiLine>();
     }
 
-    /** 当前主来源；未知 ID 回退第一个内置来源。 */
+    /** The first enabled source is the fallback; null means no source is enabled. */
     public ApiLine currentApi() {
-        String id = prefs.getString(KEY_CURRENT_API, "liangzi");
-        List<ApiLine> sources = allApis();
-        for (ApiLine l : sources) {
-            if (l.id.equals(id)) {
-                return l;
-            }
-        }
-        return sources.get(0);
+        return resolveApi(allApis());
+    }
+
+    private ApiLine resolveApi(List<ApiLine> sources) {
+        ApiLine chosen = findApi(sources, prefs.getString(KEY_CURRENT_API, "liangzi"));
+        return chosen != null ? chosen : sources.isEmpty() ? null : sources.get(0);
+    }
+
+    public ApiLine findEnabledApi(String id) {
+        return findApi(allApis(), id);
+    }
+
+    private static ApiLine findApi(List<ApiLine> sources, String id) {
+        for (ApiLine source : sources) if (source.id.equals(id)) return source;
+        return null;
+    }
+
+    private void saveResolvedApi(SharedPreferences.Editor edit, List<ApiLine> sources) {
+        ApiLine chosen = resolveApi(sources);
+        if (chosen == null) edit.remove(KEY_CURRENT_API);
+        else edit.putString(KEY_CURRENT_API, chosen.id);
     }
 
     public boolean isPreferredApi(String id) {
@@ -143,27 +178,24 @@ public class SettingsRepository {
         prefs.edit().putBoolean(KEY_HOME_SOURCE_PROMPT_HANDLED, true).apply();
     }
 
-    public void setCurrentApi(String id) {
-        for (ApiLine l : allApis()) {
-            if (l.id.equals(id)) {
-                prefs.edit().putString(KEY_CURRENT_API, id).apply();
-                return;
-            }
-        }
+    public synchronized void setCurrentApi(String id) {
+        if (findEnabledApi(id) != null) prefs.edit().putString(KEY_CURRENT_API, id).apply();
     }
 
     /** 新增自定义来源：随机稳定 ID；URL 规范化；名称去重靠 ID 不靠名称。 */
-    public ApiLine addCustomApi(String name, String baseUrl) {
+    public synchronized ApiLine addCustomApi(String name, String baseUrl) {
         String normalUrl = normalizeBaseUrl(baseUrl);
         ApiLine line = new ApiLine("custom-" + UUID.randomUUID().toString().substring(0, 8),
                 name.trim(), normalUrl, false);
         List<ApiLine> customs = customApis();
         customs.add(line);
-        prefs.edit().putString(KEY_CUSTOM_APIS, gson.toJson(customs)).apply();
+        SharedPreferences.Editor edit = prefs.edit().putString(KEY_CUSTOM_APIS, gson.toJson(customs));
+        if (!useDefaultApis()) saveResolvedApi(edit, customs);
+        edit.apply();
         return line;
     }
 
-    public void removeCustomApi(String id) {
+    public synchronized void removeCustomApi(String id) {
         List<ApiLine> customs = customApis();
         List<ApiLine> next = new ArrayList<ApiLine>();
         for (ApiLine l : customs) {
@@ -171,7 +203,9 @@ public class SettingsRepository {
                 next.add(l);
             }
         }
-        prefs.edit().putString(KEY_CUSTOM_APIS, gson.toJson(next)).apply();
+        SharedPreferences.Editor edit = prefs.edit().putString(KEY_CUSTOM_APIS, gson.toJson(next));
+        saveResolvedApi(edit, enabledApis(useDefaultApis(), next));
+        edit.apply();
     }
 
     /** URL 规范化：trim、补全末尾 /、限制 http/https。 */
@@ -194,17 +228,82 @@ public class SettingsRepository {
     // ===== 字体 =====
 
     public String fontScale() {
-        String f = prefs.getString(KEY_FONT, FONT_NORMAL);
-        if (FONT_LARGE.equals(f) || FONT_XLARGE.equals(f)) {
-            return f;
+        if (!prefs.contains(KEY_FONT_SIZE_SP) && !prefs.contains(KEY_LEGACY_FONT_SCALE_PERCENT)) {
+            String f = prefs.getString(KEY_FONT, FONT_NORMAL);
+            if (FONT_LARGE.equals(f) || FONT_XLARGE.equals(f)) return f;
         }
-        return FONT_NORMAL;
+        return String.valueOf(fontSizeSp());
+    }
+
+    /** 当前实际字号（sp），默认 16；同时兼容旧版三档字号和百分比配置。 */
+    public int fontSizeSp() {
+        int size;
+        if (prefs.contains(KEY_FONT_SIZE_SP)) {
+            size = prefs.getInt(KEY_FONT_SIZE_SP, FONT_SIZE_DEFAULT_SP);
+        } else if (prefs.contains(KEY_LEGACY_FONT_SCALE_PERCENT)) {
+            size = Math.round(FONT_SIZE_DEFAULT_SP
+                    * prefs.getInt(KEY_LEGACY_FONT_SCALE_PERCENT, 100) / 100f);
+        } else {
+            String legacy = prefs.getString(KEY_FONT, FONT_NORMAL);
+            size = FONT_LARGE.equals(legacy) ? 19
+                    : (FONT_XLARGE.equals(legacy) ? 22 : FONT_SIZE_DEFAULT_SP);
+        }
+        return clampFontSizeSp(size);
+    }
+
+    public float fontScaleValue() {
+        if (!prefs.contains(KEY_FONT_SIZE_SP)) {
+            if (prefs.contains(KEY_LEGACY_FONT_SCALE_PERCENT)) {
+                return prefs.getInt(KEY_LEGACY_FONT_SCALE_PERCENT, 100) / 100f;
+            }
+            String legacy = prefs.getString(KEY_FONT, FONT_NORMAL);
+            if (FONT_LARGE.equals(legacy)) return 1.18f;
+            if (FONT_XLARGE.equals(legacy)) return 1.36f;
+        }
+        return fontSizeSp() / (float) FONT_SIZE_DEFAULT_SP;
+    }
+
+    /** 按实际字号设置，超出范围时自动限制在可用范围内。 */
+    public void setFontSizeSp(int sizeSp) {
+        prefs.edit().remove(KEY_FONT).remove(KEY_LEGACY_FONT_SCALE_PERCENT)
+                .putInt(KEY_FONT_SIZE_SP, clampFontSizeSp(sizeSp))
+                .apply();
+    }
+
+    /** 供设置页 +/- 调用，返回调整后的实际字号（sp）。 */
+    public int adjustFontSize(int deltaSp) {
+        int current = fontSizeSp();
+        int next = clampFontSizeSp(current + deltaSp);
+        if (next != current) setFontSizeSp(next);
+        return next;
     }
 
     public void setFontScale(String font) {
-        String f = FONT_LARGE.equals(font) ? FONT_LARGE
-                : (FONT_XLARGE.equals(font) ? FONT_XLARGE : FONT_NORMAL);
-        prefs.edit().putString(KEY_FONT, f).apply();
+        if (FONT_LARGE.equals(font) || FONT_XLARGE.equals(font) || FONT_NORMAL.equals(font)) {
+            // 保留旧版档位的精确缩放，便于旧配置升级后保持原字号。
+            prefs.edit().remove(KEY_FONT_SIZE_SP).remove(KEY_LEGACY_FONT_SCALE_PERCENT)
+                    .putString(KEY_FONT, font).apply();
+        } else {
+            setFontSizeSp(
+                    Math.round(FONT_SIZE_DEFAULT_SP * parseLegacyFontScalePercent(font) / 100f));
+        }
+    }
+
+    private static int parseLegacyFontScalePercent(String value) {
+        if (value == null || value.trim().isEmpty()) return 100;
+        try {
+            float raw = Float.parseFloat(value.trim());
+            if (raw <= 0f) return 100;
+            // 兼容 "1.25" 和 "125" 两种数字写法。
+            int percent = raw <= 3f ? Math.round(raw * 100f) : Math.round(raw);
+            return Math.max(50, Math.min(250, percent));
+        } catch (NumberFormatException ignored) {
+            return 100;
+        }
+    }
+
+    private static int clampFontSizeSp(int sizeSp) {
+        return Math.max(FONT_SIZE_MIN_SP, Math.min(FONT_SIZE_MAX_SP, sizeSp));
     }
 
     public int pictureMode() {
@@ -240,6 +339,69 @@ public class SettingsRepository {
 
     private static int boundedIntroSeconds(int seconds) {
         return Math.max(0, Math.min(MAX_INTRO_SKIP_SECONDS, seconds));
+    }
+
+    public int defaultOutroSeconds() {
+        return boundedIntroSeconds(prefs.getInt("outro_default_seconds", 0));
+    }
+
+    public void setDefaultOutroSeconds(int seconds) {
+        prefs.edit().putInt("outro_default_seconds", boundedIntroSeconds(seconds)).apply();
+    }
+
+    public int playbackSkipSeconds(boolean outro, String apiId, String movieId, String title, String year) {
+        String shared = sharedSkipKey(outro, title, year);
+        if (shared != null && prefs.contains(shared)) {
+            int value = prefs.getInt(shared, -1);
+            return value < 0 ? (outro ? defaultOutroSeconds() : defaultIntroSeconds()) : boundedIntroSeconds(value);
+        }
+        if (!outro) return introSeconds(apiId, movieId); // Keep existing per-source settings.
+        return apiId == null || movieId == null ? defaultOutroSeconds()
+                : boundedIntroSeconds(prefs.getInt("outro:" + introOverrideKey(apiId, movieId), defaultOutroSeconds()));
+    }
+
+    public void setPlaybackSkipSeconds(boolean outro, String apiId, String movieId, String title, String year, int seconds) {
+        SharedPreferences.Editor edit = prefs.edit();
+        int bounded = seconds < 0 ? -1 : boundedIntroSeconds(seconds);
+        String shared = sharedSkipKey(outro, title, year);
+        if (shared != null) edit.putInt(shared, bounded);
+        if (apiId != null && movieId != null) {
+            String local = (outro ? "outro:" : "") + introOverrideKey(apiId, movieId);
+            if (bounded < 0) edit.remove(local);
+            else edit.putInt(local, bounded);
+        }
+        edit.apply();
+    }
+
+    public synchronized void migrateIntroSkip(String apiId, String movieId, String title, String year) {
+        if (apiId == null || movieId == null) return;
+        String shared = sharedSkipKey(false, title, year);
+        String legacy = introOverrideKey(apiId, movieId);
+        if (shared != null && !prefs.contains(shared) && prefs.contains(legacy)) {
+            prefs.edit().putInt(shared, boundedIntroSeconds(prefs.getInt(legacy, 0))).apply();
+        }
+    }
+
+    private static final java.util.regex.Pattern RELEASE_YEAR = java.util.regex.Pattern.compile("^(\\d{4})(?!\\d)");
+
+    public static String normalizeSkipTitle(String title) {
+        return title == null ? "" : java.text.Normalizer.normalize(title, java.text.Normalizer.Form.NFKC)
+                .trim().replaceAll("[\\s\\p{Z}]+", " ").toLowerCase(java.util.Locale.ROOT);
+    }
+
+    public static String normalizeSkipYear(String year) {
+        if (year == null) return "";
+        java.util.regex.Matcher match = RELEASE_YEAR.matcher(year.trim());
+        if (!match.find()) return "";
+        int value = Integer.parseInt(match.group(1));
+        return value >= 1800 && value <= 2199 ? match.group(1) : "";
+    }
+
+    private static String sharedSkipKey(boolean outro, String title, String year) {
+        String release = normalizeSkipYear(year);
+        String name = normalizeSkipTitle(title);
+        if (release.isEmpty() || name.isEmpty()) return null;
+        return "title_skip:" + (outro ? "outro:" : "intro:") + release + ":" + name;
     }
 
     // ===== AI =====
@@ -417,18 +579,29 @@ public class SettingsRepository {
     // ===== 扩展地址 =====
 
     public String iptvUrl() {
-        return prefs.getString(KEY_IPTV_URL, BuildConfig.IPTV_SOURCE_URL);
+        String saved = prefs.getString(KEY_IPTV_URL, "");
+        return isDefaultIptvAddress(saved) ? BuildConfig.IPTV_SOURCE_URL : saved;
+    }
+
+    public boolean hasCustomIptvUrl() {
+        return !isDefaultIptvAddress(prefs.getString(KEY_IPTV_URL, ""));
+    }
+
+    private static boolean isDefaultIptvAddress(String url) {
+        return url.isEmpty() || BuildConfig.IPTV_SOURCE_URL.equals(url) || BuildConfig.IPTV_FALLBACK_URL.equals(url);
+    }
+
+    /** Keep existing per-channel preferences when the built-in list moves hosts. */
+    public static String iptvLineHistoryKey(String url) {
+        return BuildConfig.IPTV_SOURCE_URL.equals(url) ? BuildConfig.IPTV_FALLBACK_URL : url;
     }
 
     public void setIptvUrl(String url) {
-        prefs.edit().putString(KEY_IPTV_URL, url == null ? "" : url.trim()).apply();
+        String value = url == null ? "" : url.trim();
+        SharedPreferences.Editor edit = prefs.edit();
+        if (isDefaultIptvAddress(value)) edit.remove(KEY_IPTV_URL);
+        else edit.putString(KEY_IPTV_URL, value);
+        edit.apply();
     }
 
-    public String platformLiveUrl() {
-        return prefs.getString(KEY_PLATFORM_URL, BuildConfig.PLATFORM_LIVE_URL);
-    }
-
-    public void setPlatformLiveUrl(String url) {
-        prefs.edit().putString(KEY_PLATFORM_URL, url == null ? "" : url.trim()).apply();
-    }
 }

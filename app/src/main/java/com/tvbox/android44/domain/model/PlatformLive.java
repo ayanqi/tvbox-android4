@@ -3,7 +3,7 @@ package com.tvbox.android44.domain.model;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 平台直播模型：站点/分类/房间/流候选（客户端只消费统一服务接口）。 */
+/** Unified on-device platform directory and playback models. */
 public class PlatformLive {
 
     private PlatformLive() {
@@ -63,6 +63,12 @@ public class PlatformLive {
         public String dedupeKey() {
             return siteId + "|" + roomId;
         }
+    }
+
+    public static final class RoomsPage {
+        public final List<Room> rooms = new ArrayList<>();
+        public boolean hasMore;
+        public int page;
     }
 
     /** 单个流候选（一个 CDN / 画质）。 */

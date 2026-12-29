@@ -7,7 +7,7 @@
         <TextView android:id="@+id/history_count" android:layout_width="0dp" android:layout_height="wrap_content" style="@style/Widget.Tv.Metadata"
             android:layout_weight="1" android:gravity="right" android:layout_marginRight="8dp"/>
         <TextView android:id="@+id/history_clear" android:layout_width="wrap_content" android:layout_height="wrap_content" style="@style/Widget.Tv.Pill"
-            android:background="@drawable/bg_tv_danger" android:textColor="@color/error" android:text="@string/clear_history"/>
+            android:text="@string/clear_history"/>
     </LinearLayout>
     <com.tvbox.android44.common.StateLayout android:id="@+id/history_state" android:layout_width="match_parent" android:layout_height="0dp" android:layout_marginTop="6dp" android:layout_weight="1">
         <androidx.recyclerview.widget.RecyclerView android:id="@+id/history_grid" android:layout_width="match_parent" android:layout_height="match_parent"

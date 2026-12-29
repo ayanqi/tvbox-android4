@@ -90,7 +90,7 @@ public final class AppConstants {
     public static final int CONFIG_MAX_REQUEST_BYTES = 16 * 1024;
 
     // ===== OTA =====
-    public static final String APK_MIME = "application/vnd.android-package-archive";
+    public static final String APK_MIME = "application/vnd.android.package-archive";
 
     // ===== 请求超时基线（毫秒） =====
     public static final long HTTP_CONNECT_TIMEOUT_MS = 10 * 1000L;

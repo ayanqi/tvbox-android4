@@ -7,6 +7,12 @@
     <string name="settings_playback_clock">点播右上角时钟</string>
     <string name="settings_playback_progress">点播底部进度线</string>
     <string name="settings_shortcut_hints">数字快捷键提示</string>
+    <string name="font_size_sp">%1$dsp</string>
+    <string name="font_size_decrease">减小字号</string>
+    <string name="font_size_increase">增大字号</string>
+    <string name="font_size_minus" translatable="false">−</string>
+    <string name="font_size_plus" translatable="false">+</string>
+    <string name="font_size_current">当前 %1$s</string>
     <string name="settings_douban_hot">豆瓣热播</string>
     <string name="platform_room_search">搜索房间</string>
     <string name="platform_room_search_active">搜索房间 · %1$s</string>
@@ -31,8 +37,11 @@
     <string name="ota_download_cancelled">已取消下载</string>
     <string name="ota_download_failed">下载失败，请重试</string>
     <string name="ota_cancel_download_question">要取消正在进行的更新下载吗？</string>
-    <string name="ota_confirm_download">下载完成后可在设置中安装或保存安装包。</string>
+    <string name="ota_confirm_download">下载并校验完成后，回到应用即可选择安装或保存安装包。</string>
     <string name="ota_download_progress">下载更新中 %1$d%%</string>
     <string name="ota_ready_to_install">下载完成，校验通过，等待安装</string>
+    <string name="ota_install_failed_title">无法打开系统安装器</string>
+    <string name="ota_installer_unavailable">当前设备未能打开系统安装器。可以保存已校验的安装包，再用文件管理器打开安装。</string>
+    <string name="ota_installer_blocked">系统拒绝打开安装器。请检查安装权限，或保存安装包后手动安装。</string>
     <string name="ota_background_unavailable">设备未能启动后台下载，请重试。</string>
 </resources>

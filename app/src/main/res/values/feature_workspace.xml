@@ -1,0 +1,20 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_outro_skip_title">默认跳过片尾</string>
+    <string name="player_outro">跳过片尾</string>
+    <string name="player_outro_adjust">片尾时长：%1$s</string>
+    <string name="player_outro_skipped">已跳过片尾</string>
+    <string name="player_skip_use_default">使用全局设置</string>
+    <string name="settings_set_as_home_source">设为首页源</string>
+    <string name="settings_delete_custom_source">删除自定义影视源</string>
+    <string name="search_title_tab">片名搜索</string>
+    <string name="search_workspace_title">TVBox4.1+ · 搜索</string>
+    <item type="id" name="settings_category_appearance" />
+    <item type="id" name="settings_category_playback" />
+    <item type="id" name="settings_category_video" />
+    <item type="id" name="settings_category_ai" />
+    <item type="id" name="settings_category_update" />
+    <item type="id" name="settings_category_about" />
+    <item type="id" name="settings_font_minus" />
+    <item type="id" name="settings_font_plus" />
+</resources>

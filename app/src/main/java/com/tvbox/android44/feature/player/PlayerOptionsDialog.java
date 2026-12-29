@@ -28,6 +28,7 @@ public final class PlayerOptionsDialog extends Dialog {
     private final ListView list;
     private Runnable backAction;
     private int introDraft;
+    private boolean editingOutro;
 
     public interface IntChoice {
         void select(int value);
@@ -127,6 +128,11 @@ public final class PlayerOptionsDialog extends Dialog {
     }
 
     void editIntro(int seconds, IntChoice onSave, Runnable onBack) {
+        editSkip(false, seconds, onSave, onBack);
+    }
+
+    void editSkip(boolean outro, int seconds, IntChoice onSave, Runnable onBack) {
+        editingOutro = outro;
         introDraft = seconds;
         showIntro(onSave, onBack, 0);
     }
@@ -149,7 +155,11 @@ public final class PlayerOptionsDialog extends Dialog {
                 showIntro(onSave, onBack, position);
             }));
         }
-        showPage(context.getString(R.string.player_intro_adjust, introLabel(context, introDraft)),
+        if (onBack != null) {
+            options.add(new Option(context.getText(R.string.player_skip_use_default), null, () -> onSave.select(-1)));
+        }
+        showPage(context.getString(editingOutro ? R.string.player_outro_adjust : R.string.player_intro_adjust,
+                        introLabel(context, introDraft)),
                 options, selected, onBack);
     }
 
@@ -159,8 +169,12 @@ public final class PlayerOptionsDialog extends Dialog {
     }
 
     public static Dialog editDefaultIntro(Context context, int seconds, IntChoice onSave) {
+        return editDefaultSkip(context, false, seconds, onSave);
+    }
+
+    public static Dialog editDefaultSkip(Context context, boolean outro, int seconds, IntChoice onSave) {
         PlayerOptionsDialog dialog = new PlayerOptionsDialog(context);
-        dialog.editIntro(seconds, value -> {
+        dialog.editSkip(outro, seconds, value -> {
             onSave.select(value);
             dialog.dismiss();
         }, null);

@@ -1,9 +1,15 @@
 package com.tvbox.android44.data.repository;
 
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Environment;
@@ -90,7 +96,7 @@ public class UpdateRepositoryTest {
         File apk = result.get().data();
         if (Build.VERSION.SDK_INT < 24) {
             Intent probe = new Intent(Intent.ACTION_INSTALL_PACKAGE)
-                    .setDataAndType(Uri.fromFile(apk), "application/vnd.android-package-archive");
+                    .setDataAndType(Uri.fromFile(apk), "application/vnd.android.package-archive");
             ResolveInfo handler = new ResolveInfo();
             handler.isDefault = true;
             handler.activityInfo = new ActivityInfo();
@@ -104,13 +110,14 @@ public class UpdateRepositoryTest {
         }
         Intent install = repo.buildInstallIntent(apk);
         assertEquals(Intent.ACTION_INSTALL_PACKAGE, install.getAction());
-        assertEquals("application/vnd.android-package-archive", install.getType());
+        assertEquals("application/vnd.android.package-archive", install.getType());
         if (Build.VERSION.SDK_INT < 24) {
             assertEquals("file", install.getData().getScheme());
             assertEquals("test.system.installer", install.getComponent().getPackageName());
         } else {
             assertEquals("content", install.getData().getScheme());
             assertTrue((install.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0);
+            assertEquals(install.getData(), install.getClipData().getItemAt(0).getUri());
         }
         String[] permissions = context.getPackageManager().getPackageInfo(context.getPackageName(),
                 android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions;
@@ -142,6 +149,147 @@ public class UpdateRepositoryTest {
         assertEquals("https://example.test/app-release.apk", result.get().data().apkFallbackUrl);
         assertEquals("/update.json", server.takeRequest(5, TimeUnit.SECONDS).getPath());
         assertEquals("/mirror/update.json", server.takeRequest(5, TimeUnit.SECONDS).getPath());
+    }
+
+    @Test public void installerRetryKeepsTheVerifiedUriAndOnlyTargetsSystemHandlers() {
+        Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE)
+                .setDataAndType(Uri.parse("content://test.fileprovider/ota/update.apk"),
+                        "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        ResolveInfo thirdParty = installerHandler("test.thirdparty.app", 0, true);
+        ResolveInfo privateSystem = installerHandler("test.private.system", ApplicationInfo.FLAG_SYSTEM, false);
+        ResolveInfo system = installerHandler("test.system.installer", ApplicationInfo.FLAG_SYSTEM, true);
+        org.robolectric.shadows.ShadowPackageManager pm = Shadows.shadowOf(context.getPackageManager());
+        pm.addResolveInfoForIntent(install, java.util.Arrays.asList(thirdParty, privateSystem));
+        assertNull(repo.buildSystemInstallRetry(install));
+        pm.addResolveInfoForIntent(install, system);
+        Intent retry = repo.buildSystemInstallRetry(install);
+        assertNotNull(retry);
+        assertEquals("test.system.installer", retry.getComponent().getPackageName());
+        assertEquals(install.getData(), retry.getData());
+        assertEquals(install.getAction(), retry.getAction());
+        assertEquals(install.getFlags(), retry.getFlags());
+        assertNull(repo.buildSystemInstallRetry(retry));
+        assertNull(repo.buildSystemInstallRetry(new Intent(install).setAction(Intent.ACTION_VIEW)));
+    }
+
+    @Test public void viewOnlySystemInstallerCanOpenVerifiedApkWhenInstallActionFails() throws Exception {
+        Intent install = fixtureInstallIntent();
+        registerInstallerView("test.thirdparty.app", 0, true, false);
+        registerInstallerView("test.system.filemanager", ApplicationInfo.FLAG_SYSTEM, true, false);
+        registerInstallerView("com.google.android.packageinstaller", 0, true, false);
+        registerInstallerView("com.miui.packageinstaller", ApplicationInfo.FLAG_SYSTEM, false, false);
+        registerInstallerView("com.android.packageinstaller", ApplicationInfo.FLAG_UPDATED_SYSTEM_APP, true, false);
+        assertHasInstallerCandidate(new Intent(install).setAction(Intent.ACTION_VIEW),
+                "com.android.packageinstaller", ApplicationInfo.FLAG_UPDATED_SYSTEM_APP);
+        java.util.List<Intent> launches = new java.util.ArrayList<>();
+        repo.openInstaller(install, intent -> {
+            launches.add(intent);
+            if (Intent.ACTION_INSTALL_PACKAGE.equals(intent.getAction())) throw new ActivityNotFoundException();
+        });
+        assertEquals(2, launches.size());
+        assertSame(install, launches.get(0));
+        Intent fallback = launches.get(1);
+        assertEquals(Intent.ACTION_VIEW, fallback.getAction());
+        assertEquals("com.android.packageinstaller", fallback.getComponent().getPackageName());
+        assertEquals(install.getType(), fallback.getType());
+        assertEquals(install.getData(), fallback.getData());
+        assertEquals(install.getData(), fallback.getClipData().getItemAt(0).getUri());
+        assertEquals(install.getFlags(), fallback.getFlags());
+    }
+
+    @Test public void vendorViewHandlerMustBeInASystemPackageRegisteredForPackageInstallation() throws Exception {
+        Intent install = fixtureInstallIntent();
+        String vendor = "test.vendor.installer";
+        registerInstallerView(vendor, ApplicationInfo.FLAG_SYSTEM, true, false);
+        assertNull(repo.buildSystemViewFallback(install));
+        registerInstallerView(vendor, ApplicationInfo.FLAG_SYSTEM, true, true);
+        assertHasInstallerCandidate(new Intent(install).setData(install.getData()), vendor, ApplicationInfo.FLAG_SYSTEM);
+        Intent fallback = repo.buildSystemViewFallback(install);
+        assertNotNull(fallback);
+        assertEquals(vendor, fallback.getComponent().getPackageName());
+    }
+
+    @Test public void doesNotTryOtherHandlersWhenPackageInstallationIsDenied() throws Exception {
+        Intent install = fixtureInstallIntent();
+        registerInstallerView("com.android.packageinstaller", ApplicationInfo.FLAG_SYSTEM, true, false);
+        java.util.List<Intent> launches = new java.util.ArrayList<>();
+        try {
+            repo.openInstaller(install, intent -> {
+                launches.add(intent);
+                throw new SecurityException("Installation blocked");
+            });
+            fail("The app must report denied installation");
+        } catch (SecurityException expected) {
+            assertEquals(java.util.Collections.singletonList(install), launches);
+        }
+    }
+
+    private void registerInstallerView(String pkg, int flags, boolean exported, boolean acceptsInstall)
+            throws IntentFilter.MalformedMimeTypeException {
+        org.robolectric.shadows.ShadowPackageManager pm = Shadows.shadowOf(context.getPackageManager());
+        ComponentName name = new ComponentName(pkg, pkg + ".Installer");
+        pm.addActivityIfNotPresent(name);
+        PackageInfo pkgInfo = new PackageInfo();
+        pkgInfo.packageName = pkg;
+        pkgInfo.applicationInfo = new ApplicationInfo();
+        pkgInfo.applicationInfo.packageName = pkg;
+        pkgInfo.applicationInfo.flags = flags | ApplicationInfo.FLAG_INSTALLED;
+        pkgInfo.applicationInfo.enabled = true;
+        ActivityInfo activity = new ActivityInfo();
+        activity.packageName = pkg;
+        activity.name = name.getClassName();
+        activity.exported = exported;
+        activity.enabled = true;
+        activity.applicationInfo = pkgInfo.applicationInfo;
+        pkgInfo.activities = new ActivityInfo[]{activity};
+        pm.installPackage(pkgInfo);
+        IntentFilter view = new IntentFilter(Intent.ACTION_VIEW);
+        view.addCategory(Intent.CATEGORY_DEFAULT);
+        view.addDataScheme("content");
+        view.addDataType("application/vnd.android.package-archive");
+        pm.addIntentFilterForActivity(name, view);
+        if (acceptsInstall) {
+            IntentFilter install = new IntentFilter(Intent.ACTION_INSTALL_PACKAGE);
+            install.addCategory(Intent.CATEGORY_DEFAULT);
+            install.addDataScheme("content");
+            pm.addIntentFilterForActivity(name, install);
+        }
+    }
+
+    private void assertHasInstallerCandidate(Intent intent, String pkg, int flag) {
+        java.util.List<ResolveInfo> matches = context.getPackageManager().queryIntentActivities(
+                intent, PackageManager.MATCH_DEFAULT_ONLY);
+        for (ResolveInfo match : matches) {
+            if (pkg.equals(match.activityInfo.packageName)) {
+                assertTrue(match.activityInfo.exported);
+                assertTrue((match.activityInfo.applicationInfo.flags & flag) != 0);
+                return;
+            }
+        }
+        fail("Missing registered installer fixture " + pkg + " for " + intent + ": " + matches);
+    }
+
+    private static Intent fixtureInstallIntent() {
+        Uri apk = Uri.parse("content://test.fileprovider/ota/update.apk");
+        Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE)
+                .setDataAndType(apk, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        install.setClipData(ClipData.newRawUri("OTA fixture", apk));
+        return install;
+    }
+
+    private static ResolveInfo installerHandler(String pkg, int flags, boolean exported) {
+        ResolveInfo match = new ResolveInfo();
+        match.isDefault = true;
+        match.activityInfo = new ActivityInfo();
+        match.activityInfo.name = "Installer";
+        match.activityInfo.packageName = pkg;
+        match.activityInfo.exported = exported;
+        match.activityInfo.applicationInfo = new ApplicationInfo();
+        match.activityInfo.applicationInfo.packageName = pkg;
+        match.activityInfo.applicationInfo.flags = flags;
+        return match;
     }
 
     @Test public void verifiesMirrorApkWhenPrimaryDoesNotMatch() throws Exception {

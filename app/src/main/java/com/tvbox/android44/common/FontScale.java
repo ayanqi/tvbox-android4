@@ -5,10 +5,9 @@ import android.content.res.Configuration;
 import android.os.Build;
 
 import com.tvbox.android44.app.TvBoxApp;
-import com.tvbox.android44.data.local.SettingsRepository;
 
 /**
- * 三档字体：正常 1.00 / 大 1.18 / 超大 1.36。
+ * 统一字号缩放：默认 16sp / 1.00，可在设置页按实际字号微调。
  * API 17+ 使用 createConfigurationContext，API 16 使用独立资源上下文。
  */
 public final class FontScale {
@@ -21,14 +20,7 @@ public final class FontScale {
     }
 
     public static float current() {
-        String f = TvBoxApp.get().settings().fontScale();
-        if (SettingsRepository.FONT_LARGE.equals(f)) {
-            return SCALE_LARGE;
-        }
-        if (SettingsRepository.FONT_XLARGE.equals(f)) {
-            return SCALE_XLARGE;
-        }
-        return SCALE_NORMAL;
+        return TvBoxApp.get().settings().fontScaleValue();
     }
 
     /** BaseActivity.attachBaseContext 中调用。 */

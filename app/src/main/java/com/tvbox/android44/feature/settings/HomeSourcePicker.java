@@ -101,7 +101,7 @@ public final class HomeSourcePicker {
         if (dialog.getWindow() != null) dialog.getWindow().setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
         if (autoScan) startScan();
         else if (sources.isEmpty()) back.requestFocus();
-        else focusSource(current.id);
+        else focusSource(current == null ? null : current.id);
     }
 
     public void close() {
@@ -169,7 +169,8 @@ public final class HomeSourcePicker {
     }
 
     private void renderSummary() {
-        String caption = activity.getString(R.string.source_picker_current, current.name);
+        String caption = current == null ? activity.getString(R.string.source_none_enabled_hint)
+                : activity.getString(R.string.source_picker_current, current.name);
         if (testing || !probes.isEmpty()) {
             caption += "\n" + activity.getString(R.string.source_picker_progress, probes.size(), sources.size(), availableCount);
             if (!testing && availableCount == 0) caption += "\n" + activity.getString(R.string.source_picker_no_available);
@@ -191,7 +192,9 @@ public final class HomeSourcePicker {
             TextView status = row.findViewById(R.id.source_picker_status);
             ApiLine source = getItem(position);
             String label = source.builtIn ? source.name : activity.getString(R.string.source_picker_custom, source.name);
-            if (source.id.equals(current.id)) label = activity.getString(R.string.source_picker_selected, label);
+            if (current != null && source.id.equals(current.id)) {
+                label = activity.getString(R.string.source_picker_selected, label);
+            }
             name.setText(label);
             Probe probe = probes.get(source.id);
             String statusText = probeLabel(probe);

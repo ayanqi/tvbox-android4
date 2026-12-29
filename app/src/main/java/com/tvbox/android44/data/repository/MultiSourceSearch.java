@@ -8,7 +8,6 @@ import com.tvbox.android44.data.remote.CancelScope;
 import com.tvbox.android44.domain.model.ApiLine;
 import com.tvbox.android44.domain.model.Movie;
 import com.tvbox.android44.domain.model.PagedMovies;
-import com.tvbox.android44.domain.parser.NameNormalizer;
 import com.tvbox.android44.domain.parser.SearchResultMerger;
 
 import java.util.ArrayList;
@@ -24,7 +23,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 多来源搜索编排（文档 06 §3）：
- * - 主来源固定第一；其余按近期成功/延迟排序，排除冷却项。
+ * - 主来源固定第一；其余按近期成功/延迟排序。手动搜索不因冷却跳过自定义源。
  * - 同时在途最多 3 条；单来源 3 秒超时。
  * - 任一来源返回立即增量展示；单源失败只计完成数，不置整页错误。
  * - 所有来源完成且结果为空才空态；取消不计失败。
@@ -68,13 +67,13 @@ public class MultiSourceSearch {
         final AtomicBoolean anySuccess = new AtomicBoolean(false);
         final long now = System.currentTimeMillis();
 
-        // 来源顺序：主来源第一；其余按近期成功/延迟排序，排除冷却
+        // 主来源第一；其余按近期成功/延迟排序，只跳过冷却中的默认源。
         final ApiLine main = settings.currentApi();
         List<ApiLine> ordered = new ArrayList<ApiLine>();
-        ordered.add(main);
+        if (main != null) ordered.add(main);
         List<ApiLine> others = new ArrayList<ApiLine>();
         for (ApiLine l : settings.allApis()) {
-            if (l.id.equals(main.id) || repo.isCoolingDown(l, now)) {
+            if ((main != null && l.id.equals(main.id)) || (l.builtIn && repo.isCoolingDown(l, now))) {
                 continue;
             }
             others.add(l);
@@ -93,6 +92,12 @@ public class MultiSourceSearch {
         });
         ordered.addAll(others);
         final int total = ordered.size();
+        if (total == 0) {
+            TvBoxApp.get().executors().main(() -> {
+                if (!scope.isCancelled()) listener.onFinished(java.util.Collections.emptyList(), false);
+            });
+            return new Handle(scope, futures);
+        }
 
         final Semaphore slots = new Semaphore(AppConstants.SEARCH_MAX_CONCURRENT);
         for (final ApiLine line : ordered) {
@@ -109,8 +114,9 @@ public class MultiSourceSearch {
                             return;
                         }
                         long start = System.currentTimeMillis();
+                        boolean retryCustom = !line.builtIn && repo.isCoolingDown(line, start);
                         Result<PagedMovies> r = repo.searchSync(line, q, 1, scope,
-                                AppConstants.SEARCH_TIMEOUT_MS);
+                                AppConstants.SEARCH_TIMEOUT_MS, retryCustom);
                         long latency = System.currentTimeMillis() - start;
                         if (!scope.isCancelled()) {
                             postResult(line, r, latency);
@@ -128,7 +134,9 @@ public class MultiSourceSearch {
                             SourceStats st = stats(line.requestKey());
                             st.lastSuccessAt = System.currentTimeMillis();
                             st.lastLatencyMs = latency;
-                            for (Movie movie : r.data().movies) merged.add(movie, line.id.equals(main.id));
+                            for (Movie movie : r.data().movies) {
+                                merged.add(movie, main != null && line.id.equals(main.id));
+                            }
                             anySuccess.set(true);
                         }
                         final int done = completed.incrementAndGet();

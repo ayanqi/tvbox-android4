@@ -38,6 +38,7 @@ import com.tvbox.android44.common.TvDialogs;
 import com.tvbox.android44.data.local.LiveLinePreferences;
 import com.tvbox.android44.data.local.SettingsRepository;
 import com.tvbox.android44.data.remote.HttpClients;
+import com.tvbox.android44.data.remote.CancelScope;
 import com.tvbox.android44.domain.model.LiveChannel;
 import com.tvbox.android44.domain.model.LiveChannelGroup;
 import com.tvbox.android44.domain.model.LiveChannelLine;
@@ -81,7 +82,9 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
     private int channelRequest;
     private String loadingSource;
     private String channelSource;
+    private CancelScope channelLoad;
     private List<LiveChannelGroup> groups;
+    private List<LiveChannelGroup> pendingCatalog;
     private int shownGroup = -1;
     private int channelPosition;
     private int pendingChannelFocus = RecyclerView.NO_POSITION;
@@ -97,6 +100,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
     private BufferJudger judger;
     private boolean recovering;
     private final StringBuilder digits = new StringBuilder();
+    private final Runnable refreshCustomChannels = () -> loadChannels(false);
 
     private final Handler handler = new Handler(Looper.getMainLooper()) {
         @Override
@@ -159,7 +163,6 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
         findViewById(R.id.live_retry_play).setOnClickListener(view -> retryChannel());
         findViewById(R.id.live_select_channel).setOnClickListener(view -> toggleChannelList(true));
 
-        loadChannels(false);
     }
 
     private void editChannelSource() {
@@ -173,21 +176,34 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
     private void loadChannels(boolean forceRefresh) {
         String source = TvBoxApp.get().settings().iptvUrl();
         if (source.equals(loadingSource)) return;
+        handler.removeCallbacks(refreshCustomChannels);
+        if (channelLoad != null) channelLoad.cancel();
         loadingSource = source;
         int request = ++channelRequest;
         if (flatChannels.isEmpty()) channelState.showLoading(null);
-        else setRefreshNotice(R.string.live_refreshing_channels);
-        TvBoxApp.get().live().load(forceRefresh, result -> {
+        else if (forceRefresh) setRefreshNotice(R.string.live_refreshing_channels);
+        channelLoad = TvBoxApp.get().live().load(forceRefresh, (result, refreshing) -> {
             if (request != channelRequest || isFinishing() || isActivityDestroyed()) return;
-            loadingSource = null;
+            if (!refreshing) {
+                loadingSource = null;
+                channelLoad = null;
+                scheduleCustomRefresh(source);
+            }
             if (result.isSuccess() && result.data() != null && !result.data().isEmpty()) {
-                setChannels(source, result.data());
+                setChannels(source, result.data(), !forceRefresh);
             } else if (flatChannels.isEmpty()) {
                 channelState.showError(getString(R.string.live_channels_error), () -> loadChannels(true));
-            } else {
+            } else if (forceRefresh) {
                 setRefreshNotice(R.string.live_refresh_failed);
             }
         });
+    }
+
+    private void scheduleCustomRefresh(String source) {
+        if (!started || !TvBoxApp.get().settings().hasCustomIptvUrl()) return;
+        handler.removeCallbacks(refreshCustomChannels);
+        long delay = TvBoxApp.get().live().nextCustomRefreshDelay(source);
+        handler.postDelayed(refreshCustomChannels, Math.max(1000L, delay));
     }
 
     private void setRefreshNotice(int message) {
@@ -196,9 +212,12 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
         if (!channelPanel.isShown()) showHint(getString(message));
     }
 
-    private void setChannels(String source, List<LiveChannelGroup> data) {
-        List<LiveChannel> channels = new ArrayList<>();
-        for (LiveChannelGroup group : data) channels.addAll(group.channels);
+    private void setChannels(String source, List<LiveChannelGroup> data, boolean automatic) {
+        if (source.equals(channelSource) && (data == groups || data == pendingCatalog)) {
+            notice.setVisibility(View.GONE);
+            return;
+        }
+        List<LiveChannel> channels = flatten(data);
         if (channels.isEmpty()) {
             if (flatChannels.isEmpty()) {
                 channelState.showError(getString(R.string.live_channels_empty), () -> loadChannels(true));
@@ -207,13 +226,36 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
             }
             return;
         }
-        channelSource = source;
-        groups = data;
-        flatChannels.clear();
-        flatChannels.addAll(channels);
+        LiveChannel playing = source.equals(channelSource) && player != null && channelIndex >= 0
+                ? flatChannels.get(channelIndex) : null;
+        int retainedChannel = channelPosition(channels, playing);
+        int retainedLine = retainedChannel < 0 ? -1
+                : linePosition(channels.get(retainedChannel), playing.lines.get(lineIndex).url);
+        if (automatic && playing != null && (retainedLine < 0 || channelPanel.isShown())) {
+            // Keep an in-use stream and the current drawer focus intact. Use the new list on the next tune.
+            pendingCatalog = data;
+            return;
+        }
+        replaceCatalog(source, data, channels);
         notice.setVisibility(View.GONE);
         catalog.setVisibility(View.GONE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        if (automatic && retainedLine >= 0) {
+            LiveChannel updated = flatChannels.get(retainedChannel);
+            Set<String> retainedFailures = new HashSet<>();
+            for (int i = 0; i < playing.lines.size(); i++) {
+                if (!failedLinesThisSession.contains(String.valueOf(i))) continue;
+                int index = linePosition(updated, playing.lines.get(i).url);
+                if (index >= 0) retainedFailures.add(String.valueOf(index));
+            }
+            failedLinesThisSession.clear();
+            failedLinesThisSession.addAll(retainedFailures);
+            channelIndex = retainedChannel;
+            lineIndex = retainedLine;
+            buildGroupRows();
+            if (channelPanel.isShown()) showCurrentGroup();
+            return;
+        }
         SharedPreferences prefs = getPreferences(MODE_PRIVATE);
         String lastGroup = prefs.getString("lastGroup", null);
         String lastName = prefs.getString("lastName", null);
@@ -229,6 +271,34 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
         buildGroupRows();
         if (channelPanel.isShown()) showCurrentGroup();
         else focusPlayback();
+    }
+
+    private void replaceCatalog(String source, List<LiveChannelGroup> data, List<LiveChannel> channels) {
+        channelSource = source;
+        groups = data;
+        pendingCatalog = null;
+        flatChannels.clear();
+        flatChannels.addAll(channels);
+    }
+
+    private static List<LiveChannel> flatten(List<LiveChannelGroup> groups) {
+        List<LiveChannel> channels = new ArrayList<>();
+        for (LiveChannelGroup group : groups) channels.addAll(group.channels);
+        return channels;
+    }
+
+    private static int channelPosition(List<LiveChannel> channels, LiveChannel channel) {
+        if (channel == null) return -1;
+        for (int i = 0; i < channels.size(); i++) {
+            LiveChannel candidate = channels.get(i);
+            if (channel.groupName.equals(candidate.groupName) && channel.name.equals(candidate.name)) return i;
+        }
+        return -1;
+    }
+
+    private static int linePosition(LiveChannel channel, String url) {
+        for (int i = 0; i < channel.lines.size(); i++) if (url.equals(channel.lines.get(i).url)) return i;
+        return -1;
     }
 
     private void buildGroupRows() {
@@ -369,7 +439,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
             return;
         }
         if (!retryCurrentLine) {
-            lineIndex = linePreferences.preferredIndex(channelSource, channel);
+            lineIndex = linePreferences.preferredIndex(SettingsRepository.iptvLineHistoryKey(channelSource), channel);
         }
         failedLinesThisSession.clear();
         playCurrentLine();
@@ -424,6 +494,15 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
 
     /** 手动切台：重置当前频道的自动恢复计数。 */
     private void manualSwitchChannel(int idx) {
+        if (pendingCatalog != null) {
+            List<LiveChannel> channels = flatten(pendingCatalog);
+            LiveChannel chosen = idx >= 0 && idx < flatChannels.size() ? flatChannels.get(idx) : null;
+            int index = channelPosition(channels, chosen);
+            replaceCatalog(channelSource, pendingCatalog, channels);
+            playChannel(index < 0 ? Math.max(0, Math.min(idx, channels.size() - 1)) : index, false);
+            buildGroupRows();
+            return;
+        }
         playChannel(idx, false);
     }
 
@@ -478,6 +557,11 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
 
     private void toggleChannelList(boolean show) {
         if (catalog.isShown() || channelIndex < 0) return;
+        if (show && pendingCatalog != null && !channelPanel.isShown()) {
+            List<LiveChannelGroup> deferred = pendingCatalog;
+            pendingCatalog = null;
+            setChannels(channelSource, deferred, true);
+        }
         channelPanel.setVisibility(show ? View.VISIBLE : View.GONE);
         View playerSurface = findViewById(R.id.live_player_view);
         playerSurface.setFocusableInTouchMode(!show);
@@ -554,7 +638,8 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
         lastPlaybackPosition = position;
         if (now - stablePlaybackSince < STABLE_LINE_MS) return;
         LiveChannel channel = flatChannels.get(channelIndex);
-        linePreferences.recordStableLine(channelSource, channel, channel.lines.get(lineIndex).url);
+        linePreferences.recordStableLine(SettingsRepository.iptvLineHistoryKey(channelSource),
+                channel, channel.lines.get(lineIndex).url);
         savedCurrentLine = true;
     }
 
@@ -731,11 +816,20 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
             player.setPlayWhenReady(true);
             handler.sendEmptyMessage(MSG_POSITION_POLL);
         }
+        if (flatChannels.isEmpty() || TvBoxApp.get().settings().hasCustomIptvUrl()
+                || !TvBoxApp.get().settings().iptvUrl().equals(channelSource)) {
+            loadChannels(false);
+        }
     }
 
     @Override
     protected void onStop() {
         started = false;
+        handler.removeCallbacks(refreshCustomChannels);
+        ++channelRequest;
+        if (channelLoad != null) channelLoad.cancel();
+        channelLoad = null;
+        loadingSource = null;
         judger.onPaused(true);
         openingListWithConfirm = false;
         handler.removeMessages(MSG_POSITION_POLL);

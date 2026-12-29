@@ -3,9 +3,11 @@ package com.tvbox.android44.data.repository;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -34,20 +36,22 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.CancellationException;
 
+import static com.tvbox.android44.common.AppConstants.APK_MIME;
+
 /**
  * OTA 更新仓库：清单比较（远端 versionCode > 当前才提示）、
  * 下载进度、大小/SHA-256 校验、FileProvider + 系统安装器。
  */
 public class UpdateRepository {
-    private static final String APK_MIME = "application/vnd.android-package-archive";
-
     public interface CheckCallback {
         void onResult(Result<AppUpdate> result);
     }
@@ -56,6 +60,10 @@ public class UpdateRepository {
         void onProgress(long downloaded, long total);
 
         void onDone(Result<File> result);
+    }
+
+    public interface InstallerLauncher {
+        void launch(Intent intent);
     }
 
     private final ExecutorService executor;
@@ -225,37 +233,121 @@ public class UpdateRepository {
             }
             intent.setDataAndType(Uri.fromFile(apk), APK_MIME);
             ComponentName installer = findLegacyInstaller(intent);
-            if (installer == null) throw new ActivityNotFoundException();
+            Intent target = installer == null ? buildSystemViewFallback(intent) : intent.setComponent(installer);
+            if (target == null) throw new ActivityNotFoundException("No system handler for the OTA APK");
             // Pre-N PackageInstaller opens the file path. Grant read access to just this APK
             // and traversal (without listing) to its dedicated cache directory.
             if (!apk.getParentFile().setExecutable(true, false) || !apk.setReadable(true, false)) {
                 throw new SecurityException("Can't make the verified APK readable to the package installer");
             }
-            return intent.setComponent(installer);
+            return target;
         }
         Uri uri = FileProvider.getUriForFile(context,
                 context.getPackageName() + ".fileprovider", apk);
         intent.setDataAndType(uri, APK_MIME);
+        intent.setClipData(ClipData.newRawUri("TVBox update", uri));
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         return intent;
     }
 
-    private ComponentName findLegacyInstaller(Intent install) {
+    public void openInstaller(File apk, InstallerLauncher launcher) {
+        openInstaller(buildInstallIntent(apk), launcher);
+    }
+
+    void openInstaller(Intent install, InstallerLauncher launcher) {
+        try {
+            launcher.launch(install);
+        } catch (ActivityNotFoundException missing) {
+            if (tryLaunch(buildSystemViewFallback(install), launcher)) return;
+            if (tryLaunch(buildSystemInstallRetry(install), launcher)) return;
+            throw missing;
+        }
+    }
+
+    private static boolean tryLaunch(Intent intent, InstallerLauncher launcher) {
+        if (intent == null) return false;
+        try {
+            launcher.launch(intent);
+            return true;
+        } catch (ActivityNotFoundException ignored) {
+            return false;
+        }
+    }
+
+    /** Never send ACTION_VIEW for the OTA APK to the chooser or a generic file viewer. */
+    @SuppressWarnings("deprecation")
+    Intent buildSystemViewFallback(Intent install) {
+        if (!Intent.ACTION_INSTALL_PACKAGE.equals(install.getAction())
+                || !APK_MIME.equals(install.getType()) || install.getData() == null) return null;
+        PackageManager pm = context.getPackageManager();
+        Set<String> installerPackages = new HashSet<>();
+        // Include the known OS installer packages even on builds that register only VIEW.
+        installerPackages.add("com.android.packageinstaller");
+        installerPackages.add("com.google.android.packageinstaller");
+        installerPackages.add("com.android.permissioncontroller");
+        installerPackages.add("com.google.android.permissioncontroller");
+        installerPackages.add("com.miui.packageinstaller");
+
+        // OEM installers may use other package names. Require a package-install handler
+        // before trusting their APK VIEW activity, and accept only exported system apps.
+        Uri uri = install.getData();
+        Intent probe = new Intent(Intent.ACTION_INSTALL_PACKAGE).setDataAndType(uri, APK_MIME);
+        addSystemInstallerPackages(pm, probe, installerPackages);
+        addSystemInstallerPackages(pm, new Intent(Intent.ACTION_INSTALL_PACKAGE).setData(uri), installerPackages);
+        if (install.getComponent() != null) {
+            installerPackages.add(install.getComponent().getPackageName());
+        }
+        Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, APK_MIME).setFlags(install.getFlags());
+        view.setClipData(install.getClipData());
+        for (ResolveInfo match : pm.queryIntentActivities(view, PackageManager.MATCH_DEFAULT_ONLY)) {
+            ActivityInfo activity = match.activityInfo;
+            if (isSystemActivity(activity) && installerPackages.contains(activity.packageName)) {
+                return view.setComponent(new ComponentName(activity.packageName, activity.name));
+            }
+        }
+        return null;
+    }
+
+    private static void addSystemInstallerPackages(PackageManager pm, Intent probe, Set<String> packages) {
+        for (ResolveInfo match : pm.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY)) {
+            if (isSystemActivity(match.activityInfo)) packages.add(match.activityInfo.packageName);
+        }
+    }
+
+    private static boolean isSystemActivity(ActivityInfo activity) {
+        return activity != null && activity.exported && activity.applicationInfo != null
+                && (activity.applicationInfo.flags
+                & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+    }
+
+    /** Some systems do not deliver the implicit request. Retry only a system handler
+     * registered for the same install request, never the generic file chooser. */
+    public Intent buildSystemInstallRetry(Intent install) {
+        if (install.getComponent() != null || !Intent.ACTION_INSTALL_PACKAGE.equals(install.getAction())) {
+            return null;
+        }
+        ComponentName installer = findSystemInstaller(install);
+        return installer == null ? null : new Intent(install).setComponent(installer);
+    }
+
+    private ComponentName findSystemInstaller(Intent install) {
         for (ResolveInfo match : context.getPackageManager().queryIntentActivities(
                 install, PackageManager.MATCH_DEFAULT_ONLY)) {
-            if (match.activityInfo == null || !match.activityInfo.exported
-                    || match.activityInfo.applicationInfo == null) continue;
-            int flags = match.activityInfo.applicationInfo.flags;
-            if ((flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0) {
+            if (isSystemActivity(match.activityInfo)) {
                 return new ComponentName(match.activityInfo.packageName, match.activityInfo.name);
             }
         }
+        return null;
+    }
+
+    private ComponentName findLegacyInstaller(Intent install) {
+        ComponentName registered = findSystemInstaller(install);
+        if (registered != null) return registered;
         try {
             // Some old builds do not return their own installer from the app-side query.
             ComponentName aosp = new ComponentName("com.android.packageinstaller",
                     "com.android.packageinstaller.PackageInstallerActivity");
-            android.content.pm.ActivityInfo info = context.getPackageManager().getActivityInfo(aosp, 0);
-            if (info.applicationInfo != null && (info.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0) {
+            if (isSystemActivity(context.getPackageManager().getActivityInfo(aosp, 0))) {
                 return aosp;
             }
         } catch (PackageManager.NameNotFoundException ignored) {
@@ -279,7 +371,7 @@ public class UpdateRepository {
         final String relativePath = Environment.DIRECTORY_DOWNLOADS + "/TVBox/";
         ContentValues values = new ContentValues();
         values.put(MediaStore.MediaColumns.DISPLAY_NAME, displayName);
-        values.put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive");
+        values.put(MediaStore.MediaColumns.MIME_TYPE, APK_MIME);
         values.put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath);
         values.put(MediaStore.MediaColumns.IS_PENDING, 1);
 
@@ -331,7 +423,7 @@ public class UpdateRepository {
             saved = true;
             MediaScannerConnection.scanFile(context,
                     new String[]{destination.getAbsolutePath()},
-                    new String[]{"application/vnd.android.package-archive"}, null);
+                    new String[]{APK_MIME}, null);
             return Environment.DIRECTORY_DOWNLOADS + "/TVBox/" + destination.getName();
         } finally {
             if (!saved && temporary.exists()) {

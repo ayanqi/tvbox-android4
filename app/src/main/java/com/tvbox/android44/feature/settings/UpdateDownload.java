@@ -21,6 +21,7 @@ public final class UpdateDownload {
     private AppUpdate active;
     private UpdateRepository.CheckHandle handle;
     private File apk;
+    private boolean installPromptPending;
     private String message;
     private int percent = -1;
 
@@ -33,6 +34,8 @@ public final class UpdateDownload {
     public int percent() { return percent; }
     public String message() { return message; }
     public File apk() { return apk != null && apk.isFile() ? apk : null; }
+    public boolean hasPendingInstallPrompt() { return installPromptPending && apk() != null; }
+    public void markInstallPromptShown() { installPromptPending = false; }
     public void addListener(Runnable listener) { listeners.add(listener); }
     public void removeListener(Runnable listener) { listeners.remove(listener); }
 
@@ -40,6 +43,7 @@ public final class UpdateDownload {
         if (active != null) return;
         active = update;
         apk = null;
+        installPromptPending = false;
         message = null;
         percent = -1;
         try {
@@ -66,8 +70,9 @@ public final class UpdateDownload {
             }
 
             @Override public void onDone(Result<File> result) {
-                apk = result.data();
-                if (apk != null) finish(null);
+                apk = result.isSuccess() ? result.data() : null;
+                installPromptPending = apk() != null;
+                if (installPromptPending) finish(null);
                 else finish(result.isFailure() ? result.asFailure().userMessage
                         : context.getString(R.string.ota_download_failed));
             }

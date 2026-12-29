@@ -1,183 +1,98 @@
 package com.tvbox.android44.data.repository;
 
-import com.tvbox.android44.app.TvBoxApp;
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.LruCache;
+
 import com.tvbox.android44.common.ErrorKind;
 import com.tvbox.android44.common.Result;
-import com.tvbox.android44.data.local.SettingsRepository;
 import com.tvbox.android44.data.remote.CancelScope;
-import com.tvbox.android44.data.remote.PlatformLiveClient;
+import com.tvbox.android44.data.remote.DeviceLiveDirectory;
+import com.tvbox.android44.data.remote.DeviceLiveHttp;
+import com.tvbox.android44.data.remote.DeviceLivePublicPlayer;
+import com.tvbox.android44.data.remote.DeviceLiveResolver;
 import com.tvbox.android44.domain.model.PlatformLive;
 
-import java.util.ArrayList;
-import java.util.HashMap;
+import java.io.IOException;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 
-/**
- * 平台直播仓库：平台/分类短期缓存，房间按页缓存；
- * 同一房间 resolve 进行中合并。
- */
+/** In-memory directory cache only. CDN URLs are resolved anew on each play or refresh. */
 public class PlatformLiveRepository {
+    public interface Callback<T> { void onResult(Result<T> result); }
 
-    public interface Callback<T> {
-        void onResult(Result<T> result);
-    }
-
-    private static final long CATALOG_TTL_MS = 3 * 60 * 1000L;
-
+    private static final long CATALOG_TTL_MS = 180_000L;
     private final ExecutorService executor;
-    private final SettingsRepository settings;
-    private final Map<String, Object> catalogCache = new HashMap<String, Object>();
-    private final Map<String, Long> catalogCacheAt = new HashMap<String, Long>();
-    /** 进行中的 resolve 合并。 */
-    private final ConcurrentHashMap<String, Object> resolving = new ConcurrentHashMap<String, Object>();
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final DeviceLiveDirectory directory;
+    private final DeviceLiveResolver resolver;
+    private final LruCache<String, Cached> catalog = new LruCache<>(36);
 
-    public PlatformLiveRepository(ExecutorService executor, SettingsRepository settings) {
+    public PlatformLiveRepository(ExecutorService executor, Context context) {
+        DeviceLiveHttp http = new DeviceLiveHttp();
         this.executor = executor;
-        this.settings = settings;
+        directory = new DeviceLiveDirectory(http::get);
+        resolver = new DeviceLiveResolver(http::get, new DeviceLivePublicPlayer(context));
     }
 
-    private PlatformLiveClient client() {
-        return new PlatformLiveClient(settings.platformLiveUrl());
+    public PlatformLiveRepository(ExecutorService executor, DeviceLiveDirectory directory, DeviceLiveResolver resolver) {
+        this.executor = executor;
+        this.directory = directory;
+        this.resolver = resolver;
     }
 
-    public void sites(final Callback<List<PlatformLive.Site>> cb) {
-        runCached("sites", new Worker<List<PlatformLive.Site>>() {
-            @Override
-            public Result<List<PlatformLive.Site>> work(PlatformLiveClient client, CancelScope scope) {
-                try {
-                    return new Result.Success<List<PlatformLive.Site>>(client.sites(scope));
-                } catch (Exception e) {
-                    return failure(e, scope);
-                }
-            }
-        }, cb);
+    public void sites(Callback<List<PlatformLive.Site>> cb) {
+        main.post(() -> cb.onResult(new Result.Success<>(directory.sites())));
     }
 
-    public void categories(final String site, final String parentId,
-                           final Callback<List<PlatformLive.Category>> cb) {
-        runCached("cats|" + site + "|" + (parentId == null ? "" : parentId),
-                new Worker<List<PlatformLive.Category>>() {
-                    @Override
-                    public Result<List<PlatformLive.Category>> work(PlatformLiveClient client, CancelScope scope) {
-                        try {
-                            return new Result.Success<List<PlatformLive.Category>>(
-                                    client.categories(site, parentId, scope));
-                        } catch (Exception e) {
-                            return failure(e, scope);
-                        }
-                    }
-                }, cb);
+    public CancelScope categories(String site, String parent, Callback<List<PlatformLive.Category>> cb) {
+        return run("cats|" + site + "|" + parent, scope -> directory.categories(site, parent, scope), cb);
     }
 
-    public CancelScope rooms(final String site, final String categoryId, final int page,
-                             final Callback<PlatformLiveClient.RoomsPage> cb) {
-        return runCached("rooms|" + site + "|" + categoryId + "|" + page,
-                new Worker<PlatformLiveClient.RoomsPage>() {
-                    @Override
-                    public Result<PlatformLiveClient.RoomsPage> work(PlatformLiveClient client, CancelScope scope) {
-                        try {
-                            return new Result.Success<PlatformLiveClient.RoomsPage>(
-                                    client.rooms(site, categoryId, page, scope));
-                        } catch (Exception e) {
-                            return failure(e, scope);
-                        }
-                    }
-                }, cb);
+    public CancelScope rooms(String site, String category, int page, Callback<PlatformLive.RoomsPage> cb) {
+        return run("rooms|" + site + "|" + category + "|" + page, scope -> directory.rooms(site, category, page, scope), cb);
     }
 
-    /** resolve 不缓存；进行中请求合并。 */
-    public void resolve(final String site, final String roomId, final boolean refresh,
-                        final Callback<PlatformLive.Stream> cb) {
-        final PlatformLiveClient liveClient = client();
-        final String key = liveClient.baseUrl() + "|" + site + "|" + roomId + "|" + refresh;
-        final CancelScope scope = new CancelScope();
-        Object existing = resolving.putIfAbsent(key, new Object());
-        if (existing != null) {
-            deliver(cb, new Result.Failure<PlatformLive.Stream>(
-                    ErrorKind.OTHER, "正在解析中，请稍候", null));
-            return;
-        }
-        executor.submit(new Runnable() {
-            @Override
-            public void run() {
-                Result<PlatformLive.Stream> r;
-                try {
-                    r = new Result.Success<PlatformLive.Stream>(
-                            liveClient.resolve(site, roomId, refresh, scope));
-                } catch (Exception e) {
-                    r = failure(e, scope);
-                }
-                resolving.remove(key);
-                deliver(cb, r);
-            }
-        });
+    public CancelScope resolve(String site, String room, Callback<PlatformLive.Stream> cb) {
+        return run(null, scope -> resolver.resolve(site, room, scope), cb);
     }
 
-    // ===== 内部 =====
+    private interface Worker<T> { T get(CancelScope scope) throws IOException; }
 
-    private interface Worker<T> {
-        Result<T> work(PlatformLiveClient client, CancelScope scope);
+    private static final class Cached {
+        final Object data;
+        final long at = SystemClock.elapsedRealtime();
+        Cached(Object data) { this.data = data; }
     }
 
     @SuppressWarnings("unchecked")
-    private <T> CancelScope runCached(final String path, final Worker<T> worker, final Callback<T> cb) {
-        final PlatformLiveClient liveClient = client();
-        final String key = liveClient.baseUrl() + "|" + path;
-        final CancelScope scope = new CancelScope();
-        synchronized (catalogCache) {
-            Object cached = catalogCache.get(key);
-            Long at = catalogCacheAt.get(key);
-            if (cached != null && at != null
-                    && System.currentTimeMillis() - at < CATALOG_TTL_MS) {
-                deliverUnlessCancelled(scope, cb, new Result.Success<T>((T) cached, "platform", true));
-                return scope;
-            }
+    private <T> CancelScope run(String key, Worker<T> work, Callback<T> cb) {
+        CancelScope scope = new CancelScope();
+        Cached saved = key == null ? null : catalog.get(key);
+        if (saved != null && SystemClock.elapsedRealtime() - saved.at < CATALOG_TTL_MS) {
+            deliver(scope, cb, new Result.Success<>((T) saved.data, "device", true));
+            return scope;
         }
-        executor.submit(new Runnable() {
-            @Override
-            public void run() {
+        executor.submit(() -> {
+            if (scope.isCancelled()) return;
+            try {
+                T data = work.get(scope);
                 if (scope.isCancelled()) return;
-                Result<T> r = worker.work(liveClient, scope);
-                if (r.isSuccess()) {
-                    synchronized (catalogCache) {
-                        catalogCache.put(key, r.data());
-                        catalogCacheAt.put(key, System.currentTimeMillis());
-                    }
-                }
-                deliverUnlessCancelled(scope, cb, r);
+                if (key != null) catalog.put(key, new Cached(data));
+                deliver(scope, cb, new Result.Success<>(data));
+            } catch (Exception e) {
+                if (scope.isCancelled()) return;
+                ErrorKind kind = ErrorKind.fromException(e);
+                String message = e instanceof DeviceLiveHttp.PublicFailure ? e.getMessage() : kind.userMessage();
+                deliver(scope, cb, new Result.Failure<>(kind, message, null));
             }
         });
         return scope;
     }
 
-    private static <T> void deliverUnlessCancelled(CancelScope scope, Callback<T> callback, Result<T> result) {
-        deliver(value -> {
-            if (!scope.isCancelled()) callback.onResult(value);
-        }, result);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static <T> Result<T> failure(Exception e, CancelScope scope) {
-        if (scope.isCancelled()) {
-            return (Result<T>) Result.Cancelled.INSTANCE;
-        }
-        ErrorKind kind = ErrorKind.fromException(e);
-        if (com.tvbox.android44.BuildConfig.DEBUG) {
-            android.util.Log.d("TVBOX_PLATFORM", "request failure kind=" + kind
-                    + " exception=" + e.getClass().getName() + " message=" + e.getMessage());
-        }
-        return new Result.Failure<T>(kind, kind.userMessage(), e);
-    }
-
-    private static <T> void deliver(final Callback<T> cb, final Result<T> r) {
-        TvBoxApp.get().executors().main(new Runnable() {
-            @Override
-            public void run() {
-                cb.onResult(r);
-            }
-        });
+    private <T> void deliver(CancelScope scope, Callback<T> cb, Result<T> result) {
+        main.post(() -> { if (!scope.isCancelled()) cb.onResult(result); });
     }
 }

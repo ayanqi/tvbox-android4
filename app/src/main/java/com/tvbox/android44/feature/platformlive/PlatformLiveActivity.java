@@ -25,7 +25,6 @@ import com.google.android.exoplayer2.source.DefaultMediaSourceFactory;
 import com.google.android.exoplayer2.source.MediaSource;
 import com.google.android.exoplayer2.source.hls.HlsMediaSource;
 import com.google.android.exoplayer2.upstream.DataSource;
-import com.google.android.exoplayer2.upstream.DefaultDataSourceFactory;
 import com.tvbox.android44.R;
 import com.tvbox.android44.app.TvBoxApp;
 import com.tvbox.android44.common.BaseActivity;
@@ -34,11 +33,10 @@ import com.tvbox.android44.common.Result;
 import com.tvbox.android44.common.ui.ChipAdapter;
 import com.tvbox.android44.common.ui.GridSpacingDecoration;
 import com.tvbox.android44.common.ui.TvUi;
-import com.tvbox.android44.data.local.SettingsRepository;
 import com.tvbox.android44.data.local.PlatformLiveFavorites;
 import com.tvbox.android44.common.StateLayout;
 import com.tvbox.android44.data.remote.HttpClients;
-import com.tvbox.android44.data.remote.PlatformLiveClient;
+import com.tvbox.android44.data.remote.DeviceLiveResolver;
 import com.tvbox.android44.data.remote.CancelScope;
 import com.tvbox.android44.domain.model.PlatformLive;
 import com.tvbox.android44.feature.live.LivePageHeader;
@@ -65,6 +63,8 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
     private PlatformAdapters.RoomAdapter roomAdapter;
     private final Map<String, PlatformLive.Room> loadedRooms = new LinkedHashMap<>();
     private CancelScope roomRequest;
+    private CancelScope playResolve;
+    private boolean resumeResolve;
     private PlatformLiveFavorites favorites;
     private TextView roomSearch;
     private TextView favoritesButton;
@@ -106,6 +106,12 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
     private PlatformLive.Stream stream;
     private int candidateIndex = -1;
     private int refreshCount = 0;
+    private okhttp3.OkHttpClient mediaClient;
+    private final Runnable bufferingTimeout = () -> {
+        if (started && !pausedByUser && player != null && player.getPlaybackState() == Player.STATE_BUFFERING) {
+            tryNextCandidate();
+        }
+    };
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable hideHint = new Runnable() {
         @Override
@@ -127,8 +133,8 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
         status.setOnClickListener(view -> {
             if (!loadingRooms && roomsHasMore) loadRooms(false);
         });
-        LivePageHeader.bind(this, R.string.platform_live_title, R.string.settings_back_home, R.string.platform_source_address,
-                this::finish, this::editPlatformSource);
+        LivePageHeader.bind(this, R.string.platform_live_title, R.string.settings_back_home, R.string.platform_device_direct,
+                this::finish, null);
         findViewById(R.id.live_browse_back).requestFocus();
         sitesList = findViewById(R.id.platform_sites);
         groupsList = findViewById(R.id.platform_groups);
@@ -184,6 +190,7 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
             if (player == null) return;
             pausedByUser = player.getPlayWhenReady();
             player.setPlayWhenReady(!pausedByUser);
+            scheduleBufferingTimeout();
             playerToggle.setText(pausedByUser ? R.string.play : R.string.pause);
         });
         playerLine.setOnClickListener(view -> {
@@ -191,7 +198,7 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
             candidateIndex = (candidateIndex + 1) % stream.candidates.size();
             playCandidate();
         });
-        playerRetry.setOnClickListener(view -> startRoomPlayback(true));
+        playerRetry.setOnClickListener(view -> startRoomPlayback());
 
         loadSites();
     }
@@ -201,14 +208,6 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
         row.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
         row.setAdapter(adapter);
         return adapter;
-    }
-
-    private void editPlatformSource() {
-        SettingsRepository settings = TvBoxApp.get().settings();
-        LivePageHeader.editAddress(this, R.string.platform_source_address, settings.platformLiveUrl(), address -> {
-            settings.setPlatformLiveUrl(address);
-            loadSites();
-        });
     }
 
     private void loadSites() {
@@ -224,7 +223,7 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
         TvBoxApp.get().platformLive().sites(result -> {
             if (!isCurrent(request)) return;
             if (!result.isSuccess() || result.data() == null || result.data().isEmpty()) {
-                state.showError(getString(R.string.platform_sites_error, hostOf()), this::loadSites);
+                state.showError(getString(R.string.platform_sites_error), this::loadSites);
                 return;
             }
             sites = result.data();
@@ -236,12 +235,6 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
         });
     }
 
-    private String hostOf() {
-        String address = TvBoxApp.get().settings().platformLiveUrl();
-        okhttp3.HttpUrl url = okhttp3.HttpUrl.parse(address == null ? "" : address);
-        return url == null ? getString(R.string.not_selected) : url.host();
-    }
-
     private void selectSite(PlatformLive.Site site) {
         currentSite = site;
         currentGroup = null;
@@ -250,8 +243,9 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
         groupsList.setVisibility(View.GONE);
         categoriesList.setVisibility(View.GONE);
         final int request = beginCatalogLoad();
-        TvBoxApp.get().platformLive().categories(site.id, null, result -> {
+        roomRequest = TvBoxApp.get().platformLive().categories(site.id, null, result -> {
             if (!isCurrent(request)) return;
+            roomRequest = null;
             if (!result.isSuccess() || result.data() == null) {
                 showBrowseError(result, () -> selectSite(site));
                 return;
@@ -276,8 +270,9 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
         categoriesList.setVisibility(View.GONE);
         final String site = currentSite.id;
         final int request = beginCatalogLoad();
-        TvBoxApp.get().platformLive().categories(site, group.id, result -> {
+        roomRequest = TvBoxApp.get().platformLive().categories(site, group.id, result -> {
             if (!isCurrent(request)) return;
+            roomRequest = null;
             if (!result.isSuccess() || result.data() == null) {
                 showBrowseError(result, () -> selectGroup(group));
                 return;
@@ -364,7 +359,7 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
                 }
                 return;
             }
-            PlatformLiveClient.RoomsPage response = result.data();
+            PlatformLive.RoomsPage response = result.data();
             List<PlatformLive.Room> added = new ArrayList<>();
             for (PlatformLive.Room room : response.rooms) {
                 if (!loadedRooms.containsKey(room.dedupeKey())) added.add(room);
@@ -490,11 +485,13 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
         playerOverlay.setVisibility(View.VISIBLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         setPlayerControls(true);
-        startRoomPlayback(false);
+        mediaClient = playbackClient(room.siteId);
+        startRoomPlayback();
     }
 
-    private void startRoomPlayback(boolean refresh) {
+    private void startRoomPlayback() {
         main.removeCallbacksAndMessages(null);
+        cancelResolution();
         releasePlayer();
         refreshCount = 0;
         candidateIndex = -1;
@@ -509,14 +506,17 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
         findViewById(R.id.platform_player_back).requestFocus();
         showPlayerHint(currentRoom.title == null || currentRoom.title.isEmpty()
                 ? currentRoom.roomId : currentRoom.title, true);
-        resolveAndPlay(refresh);
+        resolveAndPlay();
     }
 
-    private void resolveAndPlay(boolean refresh) {
+    private void resolveAndPlay() {
+        cancelResolution();
+        resumeResolve = false;
         final int request = ++playRequest;
-        TvBoxApp.get().platformLive().resolve(currentRoom.siteId, currentRoom.roomId, refresh, result -> {
+        playResolve = TvBoxApp.get().platformLive().resolve(currentRoom.siteId, currentRoom.roomId, result -> {
             if (isFinishing() || isActivityDestroyed() || request != playRequest
                     || playerOverlay.getVisibility() != View.VISIBLE) return;
+            playResolve = null;
             if (result.isSuccess() && result.data() != null && !result.data().candidates.isEmpty()) {
                 stream = result.data();
                 candidateIndex = 0;
@@ -524,9 +524,26 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
             } else {
                 String message = result.asFailure() == null ? "未获取到可播放地址，房间可能未开播"
                         : result.asFailure().userMessage;
-                showPlaybackError(message);
+                showPlaybackError(getString(R.string.platform_direct_failure, message));
             }
         });
+    }
+
+    private void cancelResolution() {
+        ++playRequest;
+        if (playResolve != null) playResolve.cancel();
+        playResolve = null;
+    }
+
+    private static okhttp3.OkHttpClient playbackClient(String site) {
+        return HttpClients.client().newBuilder().followRedirects(false).followSslRedirects(false)
+                .cookieJar(okhttp3.CookieJar.NO_COOKIES).addInterceptor(chain -> {
+                    okhttp3.Request request = chain.request();
+                    if (!DeviceLiveResolver.allowedMedia(site, request.url())) {
+                        throw new java.io.IOException("Unexpected platform CDN");
+                    }
+                    return chain.proceed(request);
+                }).build();
     }
 
     private void showPlaybackError(String message) {
@@ -554,15 +571,16 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
                         TvBoxApp.get().settings().videoDecoderPreference()).renderers(this)).build();
         player.addListener(this);
         playerView.setPlayer(player);
-        OkHttpDataSource.Factory base =
-                new OkHttpDataSource.Factory(HttpClients.client(), HttpClients.DEFAULT_UA);
+        String agent = stream.headers.get("User-Agent");
+        OkHttpDataSource.Factory base = new OkHttpDataSource.Factory(mediaClient,
+                agent == null || agent.isEmpty() ? HttpClients.DEFAULT_UA : agent);
         for (Map.Entry<String, String> h : stream.headers.entrySet()) {
             base.setDefaultRequestProperty(h.getKey(), h.getValue());
         }
-        DataSource.Factory dsFactory = new DefaultDataSourceFactory(this, base);
+        DataSource.Factory dsFactory = base;
         MediaItem item = MediaItem.fromUri(c.url);
         MediaSource source;
-        if (c.url.toLowerCase(java.util.Locale.ROOT).contains(".m3u8")) {
+        if ("hls".equals(c.protocol)) {
             source = new HlsMediaSource.Factory(dsFactory).createMediaSource(item);
         } else {
             source = new DefaultMediaSourceFactory(dsFactory).createMediaSource(item);
@@ -570,6 +588,7 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
         player.setMediaSource(source);
         player.prepare();
         player.setPlayWhenReady(started && !pausedByUser);
+        scheduleBufferingTimeout();
         playerError.setVisibility(View.GONE);
         playerToggle.setVisibility(View.VISIBLE);
         playerLine.setVisibility(stream.candidates.size() > 1 ? View.VISIBLE : View.GONE);
@@ -587,9 +606,11 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
             return;
         }
         if (state == Player.STATE_READY) {
+            main.removeCallbacks(bufferingTimeout);
             playerBuffering.setVisibility(View.GONE);
         } else if (state == Player.STATE_BUFFERING) {
             playerBuffering.setVisibility(View.VISIBLE);
+            scheduleBufferingTimeout();
         } else if (state == Player.STATE_ENDED) {
             // 直播流结束：切下一候选
             tryNextCandidate();
@@ -601,9 +622,21 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
         tryNextCandidate();
     }
 
-    /** 当前临时地址可重取两次（退避）；全部候选失效后 refresh=1 强制刷新。 */
+    private void scheduleBufferingTimeout() {
+        main.removeCallbacks(bufferingTimeout);
+        if (started && !pausedByUser && player != null && player.getPlaybackState() == Player.STATE_BUFFERING) {
+            main.postDelayed(bufferingTimeout, 12_000L);
+        }
+    }
+
+    /** Try every current candidate, then fetch new candidates once on-device. */
     private void tryNextCandidate() {
         if (stream == null || playerOverlay.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        if (!started) {
+            releasePlayer();
+            resumeResolve = true;
             return;
         }
         candidateIndex++;
@@ -612,33 +645,22 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
             playCandidate();
             return;
         }
-        // 候选用尽：同一地址重取（最多 2 次，退避）
-        refreshCount++;
-        if (refreshCount <= 2) {
-            long backoff = 1500L * refreshCount;
-            main.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    if (!isFinishing() && playerOverlay.getVisibility() == View.VISIBLE) {
-                        showPlayerHint("正在恢复直播地址（" + refreshCount + "/2）…", true);
-                        resolveAndPlay(false);
-                    }
-                }
-            }, backoff);
-            return;
-        }
         onAllCandidatesFailed();
     }
 
     private void onAllCandidatesFailed() {
-        // 最后手段：强制刷新临时地址
-        if (refreshCount <= 3) {
+        releasePlayer();
+        if (refreshCount == 0) {
             refreshCount++;
-            showPlayerHint("正在强制刷新播放地址…", true);
-            resolveAndPlay(true);
+            stream = null;
+            playerBuffering.setVisibility(View.VISIBLE);
+            playerToggle.setVisibility(View.GONE);
+            playerLine.setVisibility(View.GONE);
+            showPlayerHint(getString(R.string.platform_direct_refresh), true);
+            resolveAndPlay();
             return;
         }
-        showPlaybackError("直播暂时不可用，请稍后重试或返回房间列表");
+        showPlaybackError(getString(R.string.platform_direct_failed));
     }
 
     private void showPlayerHint(String text, boolean longer) {
@@ -649,8 +671,10 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
     }
 
     private void exitPlayer() {
-        ++playRequest;
+        cancelResolution();
+        resumeResolve = false;
         releasePlayer();
+        mediaClient = null;
         playerOverlay.setVisibility(View.GONE);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         browser.setVisibility(View.VISIBLE);
@@ -660,6 +684,7 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
     }
 
     private void releasePlayer() {
+        main.removeCallbacks(bufferingTimeout);
         if (player != null) {
             player.removeListener(this);
             player.release();
@@ -720,13 +745,22 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
     protected void onStart() {
         super.onStart();
         started = true;
-        if (player != null) player.setPlayWhenReady(!pausedByUser);
+        if (resumeResolve && currentRoom != null && playerOverlay.isShown()) resolveAndPlay();
+        if (player != null) {
+            player.setPlayWhenReady(!pausedByUser);
+            scheduleBufferingTimeout();
+        }
     }
 
     @Override
     protected void onStop() {
         started = false;
         openingControls = false;
+        if (playResolve != null) {
+            cancelResolution();
+            resumeResolve = true;
+        }
+        main.removeCallbacks(bufferingTimeout);
         if (player != null) player.setPlayWhenReady(false);
         super.onStop();
     }
@@ -734,6 +768,7 @@ public class PlatformLiveActivity extends BaseActivity implements Player.Listene
     @Override
     protected void onDestroy() {
         cancelRoomRequest();
+        cancelResolution();
         releasePlayer();
         main.removeCallbacksAndMessages(null);
         super.onDestroy();

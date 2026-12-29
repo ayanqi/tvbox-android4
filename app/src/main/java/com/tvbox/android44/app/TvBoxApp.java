@@ -20,6 +20,7 @@ import com.tvbox.android44.data.repository.MovieRepository;
 import com.tvbox.android44.data.repository.MultiSourceSearch;
 import com.tvbox.android44.data.repository.PlatformLiveRepository;
 import com.tvbox.android44.data.repository.RecommendRepository;
+import com.tvbox.android44.data.repository.TitleSuggestionRepository;
 import com.tvbox.android44.data.repository.UpdateRepository;
 import com.tvbox.android44.data.repository.VideoSourceCatalogRepository;
 import com.tvbox.android44.domain.update.StartupUpdatePolicy;
@@ -41,6 +42,7 @@ public class TvBoxApp extends Application {
     private HealthStore health;
     private MovieRepository movies;
     private MultiSourceSearch search;
+    private TitleSuggestionRepository titleSuggestions;
     private DetailSupplement supplement;
     private DoubanRepository douban;
     private LiveRepository live;
@@ -89,8 +91,8 @@ public class TvBoxApp extends Application {
         search = new MultiSourceSearch(executors.network(), movies, settings);
         supplement = new DetailSupplement(executors.network(), movies, settings);
         douban = new DoubanRepository(executors.network(), this);
-        live = new LiveRepository(executors.network(), settings);
-        platformLive = new PlatformLiveRepository(executors.network(), settings);
+        live = new LiveRepository(executors.network(), settings, new java.io.File(getFilesDir(), "iptv-custom-list"));
+        platformLive = new PlatformLiveRepository(executors.network(), this);
         recommend = new RecommendRepository(executors.network(), settings);
         updates = new UpdateRepository(executors.network(), this);
         updateDownload = new UpdateDownload(this, updates);
@@ -124,6 +126,11 @@ public class TvBoxApp extends Application {
 
     public MultiSourceSearch search() {
         return search;
+    }
+
+    public TitleSuggestionRepository titleSuggestions() {
+        if (titleSuggestions == null) titleSuggestions = new TitleSuggestionRepository();
+        return titleSuggestions;
     }
 
     public DetailSupplement supplement() {

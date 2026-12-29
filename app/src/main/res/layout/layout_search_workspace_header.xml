@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/search_workspace_header"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:visibility="gone"
+    android:paddingLeft="@dimen/tv_page_gutter" android:paddingRight="@dimen/tv_page_gutter">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:paddingTop="5dp" android:paddingBottom="5dp">
+        <TextView android:id="@+id/search_workspace_title"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:text="@string/search_workspace_title" android:textSize="22sp"
+            android:textStyle="bold" android:textColor="@color/text_primary"/>
+        <TextView android:id="@+id/search_workspace_back" style="@style/Widget.Tv.Pill"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/source_picker_back"/>
+    </LinearLayout>
+    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/divider"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingTop="6dp" android:paddingBottom="6dp">
+        <TextView android:id="@+id/search_tab_title" style="@style/Widget.Tv.Pill"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:nextFocusRight="@id/search_tab_ai" android:nextFocusUp="@id/search_workspace_back"
+            android:text="@string/search_title_tab"/>
+        <TextView android:id="@+id/search_tab_ai" style="@style/Widget.Tv.Pill"
+            android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginLeft="6dp"
+            android:nextFocusLeft="@id/search_tab_title" android:nextFocusUp="@id/search_workspace_back"
+            android:text="@string/ai_recommend"/>
+    </LinearLayout>
+    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/divider"/>
+</LinearLayout>

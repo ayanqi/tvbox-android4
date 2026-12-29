@@ -16,14 +16,13 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content" />
 
-    <android.widget.Space
-        android:layout_width="0dp"
-        android:layout_height="1dp"
-        android:layout_weight="1" />
-
     <TextView
         android:id="@+id/live_browse_source"
         style="@style/Widget.Tv.Pill"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content" />
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:layout_marginLeft="8dp"
+        android:gravity="end|center_vertical"
+        android:ellipsize="end" />
 </LinearLayout>

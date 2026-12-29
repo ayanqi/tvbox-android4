@@ -25,18 +25,18 @@ android {
         applicationId "com.tvbox.android44"
         minSdk 16          // Android 4.1 / API 16 compatibility baseline
         targetSdk 28       // 侧载版基线
-        versionCode injectedProp('TVBOX_VERSION_CODE', '12').toInteger()
-        versionName injectedProp('TVBOX_VERSION_NAME', '0.0.12')
+        versionCode injectedProp('TVBOX_VERSION_CODE', '15').toInteger()
+        versionName injectedProp('TVBOX_VERSION_NAME', '0.0.15')
         multiDexEnabled true
         vectorDrawables.useSupportLibrary = true
 
         // 外部服务地址均为构建期注入的默认值，运行时可在设置中受控覆盖
-        buildConfigField "String", "PLATFORM_LIVE_URL", groovy.json.JsonOutput.toJson(injectedProp('TVBOX_PLATFORM_LIVE_SERVICE_URL', 'http://20.205.10.127:8868'))
         buildConfigField "String", "OTA_MANIFEST_URL", groovy.json.JsonOutput.toJson(otaManifest)
         buildConfigField "String", "OTA_FALLBACK_MANIFEST_URL", groovy.json.JsonOutput.toJson(
                 otaManifest == defaultOtaManifest ? 'https://gitee.com/zhen-xin/tvbox-android4/raw/main/update.json' : '')
         buildConfigField "boolean", "SOURCE_CATALOG_SYNC", injectedProp('TVBOX_SOURCE_CATALOG_SYNC', 'true').toBoolean().toString()
-        buildConfigField "String", "IPTV_SOURCE_URL", groovy.json.JsonOutput.toJson(injectedProp('TVBOX_IPTV_SOURCE_URL', 'http://20.205.10.127:8787/tvbox/result.txt'))
+        buildConfigField "String", "IPTV_SOURCE_URL", groovy.json.JsonOutput.toJson(injectedProp('TVBOX_IPTV_SOURCE_URL', 'http://120.46.147.127/tvbox/result.txt'))
+        buildConfigField "String", "IPTV_FALLBACK_URL", groovy.json.JsonOutput.toJson('http://20.205.10.127:8787/tvbox/result.txt')
     }
 
     compileOptions {

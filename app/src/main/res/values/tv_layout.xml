@@ -21,6 +21,17 @@
         <item name="android:minHeight">42dp</item>
         <item name="android:textStyle">bold</item>
     </style>
+    <style name="Widget.Tv.SearchAction" parent="Widget.Tv.Pill">
+        <item name="android:background">@drawable/bg_tv_search_key</item>
+        <item name="android:minHeight">40dp</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:paddingLeft">3dp</item>
+        <item name="android:paddingRight">3dp</item>
+        <item name="android:paddingTop">3dp</item>
+        <item name="android:paddingBottom">3dp</item>
+        <item name="android:singleLine">false</item>
+        <item name="android:maxLines">2</item>
+    </style>
     <style name="Widget.Tv.PageHeading" parent="Widget.Tv.Pill">
         <item name="android:textSize">22sp</item>
         <item name="android:textStyle">bold</item>

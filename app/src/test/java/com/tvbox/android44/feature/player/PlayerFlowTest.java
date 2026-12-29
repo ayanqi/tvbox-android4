@@ -37,14 +37,17 @@ import static org.junit.Assert.*;
 @LooperMode(LooperMode.Mode.PAUSED)
 public class PlayerFlowTest {
     public static class LocalApplication extends TvBoxApp {
-        TestSettings localSettings;
+        SettingsRepository localSettings;
         MovieRepository localMovies;
         DetailSupplement localSupplement;
         void configure(String url) {
             configure(new ApiLine("local", "测试源", url, false));
         }
         void configure(ApiLine... sources) {
-            localSettings = new TestSettings(sources);
+            configure(new TestSettings(sources));
+        }
+        void configure(SettingsRepository settings) {
+            localSettings = settings;
             localMovies = new MovieRepository(executors().network(), executors().sourceRequests());
             localSupplement = new DetailSupplement(executors().network(), localMovies, localSettings);
         }
@@ -391,7 +394,13 @@ public class PlayerFlowTest {
         PlayerOptionsDialog dialog = (PlayerOptionsDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
         assertTrue(dialog.isShowing());
         android.widget.ListView options = dialog.findViewById(android.R.id.list);
-        assertTrue(options.performItemClick(null, 3, 3));
+        int lineRow = -1;
+        for (int row = 0; row < options.getCount(); row++) {
+            PlayerOptionsDialog.Option entry = (PlayerOptionsDialog.Option) options.getItemAtPosition(row);
+            if (player.getText(R.string.player_lines).equals(entry.label)) lineRow = row;
+        }
+        assertTrue("The line menu must remain available", lineRow >= 0);
+        assertTrue(options.performItemClick(null, lineRow, lineRow));
         assertTrue(options.performItemClick(null, index, index));
         Shadows.shadowOf(Looper.getMainLooper()).idle();
     }
@@ -799,6 +808,47 @@ public class PlayerFlowTest {
         assertEquals(28000, player.current().position);
     }
 
+    @Test public void customOnlyResumeDoesNotTrySavedDefaultAddressAndFindsCustomBackup() throws Exception {
+        ApiLine defaultSource = new ApiLine("liangzi", "Default", server.url("/default/").toString(), true);
+        ReflectionHelpers.setField(app.sourceCatalog(), "defaults", Collections.singletonList(defaultSource));
+        SettingsRepository settings = new SettingsRepository(app, app.sourceCatalog());
+        ApiLine custom = settings.addCustomApi("Backup", server.url("/custom/").toString());
+        settings.setUseDefaultApis(false);
+        app.configure(settings);
+        java.util.concurrent.atomic.AtomicInteger defaultRequests = new java.util.concurrent.atomic.AtomicInteger();
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                if (!request.getPath().startsWith("/custom/")) {
+                    defaultRequests.incrementAndGet();
+                    return new MockResponse().setResponseCode(503);
+                }
+                return new MockResponse().setBody("{\"list\":[{\"vod_id\":44,\"type_id\":1,\"vod_name\":\"测试影片\","
+                        + "\"vod_play_from\":\"hls\",\"vod_play_url\":\"第2集$https://example.com/custom.mp4\"}]}");
+            }
+        });
+        WatchHistoryItem saved = new WatchHistoryItem();
+        saved.apiLineId = defaultSource.id;
+        saved.movieId = "1";
+        saved.movieName = "测试影片";
+        saved.lineId = defaultSource.id + "|line";
+        saved.episodeTitle = "第2集";
+        saved.episodeUrl = server.url("/default/saved.mp4").toString();
+        saved.position = 28000;
+        saved.duration = 100000;
+        TestPlayerActivity screen = player(new Intent(app, PlayerActivity.class)
+                .putExtra(PlayerActivity.EXTRA_API_ID, saved.apiLineId)
+                .putExtra(PlayerActivity.EXTRA_MOVIE_ID, saved.movieId)
+                .putExtra(PlayerActivity.EXTRA_LINE_ID, saved.lineId)
+                .putExtra(PlayerActivity.EXTRA_FALLBACK_URL, saved.episodeUrl)
+                .putExtra(PlayerActivity.EXTRA_RESUME_POSITION, saved.position)
+                .putExtra(PlayerActivity.EXTRA_HISTORY_ITEM, saved));
+        await(() -> !screen.players.isEmpty());
+        assertEquals(1, screen.players.size());
+        assertTrue(line(screen).startsWith(custom.id + "|"));
+        assertEquals(28000, screen.current().position);
+        assertEquals(0, defaultRequests.get());
+    }
+
     @Test public void recoveryExhaustionDoesNotReplaceHistoryWithAnUnmatchedEpisode() throws Exception {
         app.configure(new ApiLine("local", "主源", server.url("/api/").toString(), false),
                 new ApiLine("backup", "备用源", server.url("/backup/").toString(), false));
@@ -855,6 +905,41 @@ public class PlayerFlowTest {
         press(player, KeyEvent.KEYCODE_3);
         player.current().state(Player.STATE_READY);
         assertEquals(30000, player.current().position);
+    }
+
+    @Test public void outroWaitsForThresholdAndReusesNaturalEpisodeCompletion() throws Exception {
+        app.settings().setDefaultIntroSeconds(10);
+        app.settings().setDefaultOutroSeconds(20);
+        TestPlayerActivity activity = player();
+        FakePlayer first = activity.current();
+        first.state(Player.STATE_READY);
+        assertEquals(10000, first.position);
+        first.position = 79999;
+        activity.tick(500);
+        assertEquals(79999, first.position);
+        first.position = 80000;
+        activity.tick(500);
+        assertEquals(first.duration, first.position);
+        first.position = 81000;
+        activity.tick(500);
+        assertEquals(81000, first.position); // One seek per playback.
+        first.state(Player.STATE_ENDED);
+        assertNotSame(first, activity.current());
+        activity.current().state(Player.STATE_READY);
+        assertEquals(10000, activity.current().position);
+    }
+
+    @Test public void overlappingSkipRangesDoNotFinishAShortVideo() throws Exception {
+        app.settings().setDefaultIntroSeconds(30);
+        app.settings().setDefaultOutroSeconds(30);
+        TestPlayerActivity activity = player();
+        FakePlayer first = activity.current();
+        first.duration = 45000;
+        first.state(Player.STATE_READY);
+        assertEquals(30000, first.position);
+        activity.tick(500);
+        assertEquals(30000, first.position);
+        assertSame(first, activity.current());
     }
 
     @Test public void failedFirstDetailCanLaunchLastUrlWithOriginalHistoryMetadata() throws Exception {

@@ -868,3 +868,148 @@
 - GitHub 和 Gitee 已公开发行，均上传 `app-release.apk`、`update.json`、`apk-info.json`、`signature.txt`、`SHA256SUMS`。两端源码标签树一致。
 - GitHub 五项附件的哈希及大小与本地一致，公开 APK、最新版清单、gh-proxy.org 加速 APK 下载通过 SHA-256 校验。Gitee 五项附件全部匿名下载核验通过。
 - 主分支 `update.json` 同步为 v0.0.12/code12，并保留 GitHub 加速主地址和 Gitee 备用 APK 地址。
+
+### 2026-12-25 16:13 默认影视源开关
+
+- `SettingsRepository` 统一自定义源与默认源的启用策略；停用或删除当前源后，在剩余启用列表中选择首项，无源时不回退默认源。
+- 设置界面保留「首页数据源」和测速入口，新增可用遥控器操作的「使用默认影视源」开关；首页和搜索同步取消过期请求，补线和历史在线回退按启用范围处理。
+- 针对用户反馈的自定义源搜索缺失，手动搜索会重新尝试处于请求冷却中的自定义源，不再因首页刚失败而跳过。
+- 去重 122 项定向回归、Release 构建及 Lint 通过。测试包核对为原发行证书、v1 签名有效、最低 API 16；未在真机上安装验证。
+- 详见 [默认影视源开关](docs/42-默认影视源开关.md)。本轮不改版本号、不推送、不发布，不更新 OTA。
+
+### 2026-12-25 18:56 接入爱奇艺片名联想
+
+- `TitleSuggestionRepository` 和 `TvBoxApp` 接入独立候选查询，复用旧版兼容 HTTPS 栈，只发送当前关键词，不参与搜源或线路选择。
+- `SearchFragment`、`MainActivity`、搜索页与候选布局支持防抖、取消、遥控器选取和只回填不自动搜索；设置及持久化添加爱奇艺联想开关。
+- 新增模拟 HTTP 与搜索交互回归；本机用文档示例 `AGZZ` 实测接口返回成功及候选，设备网络与实体遥控器待验收。详见 [片名联想说明](docs/43-爱奇艺片名联想.md)。
+- 27 项定向回归通过，包含 API 16 的候选焦点、回填、旧响应丢弃与关闭后手动搜索。
+- Release 构建、Lint、原证书和 API 16 可用的 v1 签名校验通过。只生成本地测试 APK，未提交、推送、发布或修改 OTA。
+
+### 2026-12-25 19:17 移除片名联想开关
+
+- 按用户确认，设置页、布局及遥控器焦点移除片名联想开关。`SettingsRepository` 不再读写旧开关，`SearchFragment` 在满足现有前台与输入条件时直接提供联想，即使安装过曾关闭联想的测试包。
+- 保留联想候选、手动确认搜索和扫码轮转行为；同步 [接入说明](docs/43-爱奇艺片名联想.md) 与 README 的联网数据说明。
+
+### 2026-12-25 19:22 手机扫码搜索快捷键提示
+
+- 搜索按钮之前将「菜单键」直接写进标签，大小、颜色和显示状态不随快捷键提示设置。`SearchFragment` 分离按钮文字与菜单键提示，使用共用的 `TvUi.shortcut` 样式。
+- `MainActivity` 在刷新快捷键显示时同步已有搜索页；关闭只隐藏提示，遥控器菜单键和按钮仍可扫码。详见 [手机扫码搜索说明](docs/28-继续观看与手机扫码搜索.md)。
+- 两处改动合并后 20 项定向测试通过；API 16 和 28 覆盖小号绿色样式、提示关闭与恢复、菜单键及按钮操作，以及旧联想开关关闭状态不再生效。
+- Release 构建与 Lint 通过（0 错误、71 警告）；v0.0.12/code12/minSdk16 沿用原发行证书、v1 签名通过。`app/build/outputs/apk/release/app-release.apk` 的 SHA-256 为 `5C53829225FA9761A7F605B29BE9C1CA8D6A843002B33C839926AA0D11E6EEF5`。未在实体设备验收，未提交、推送、发布或更新 OTA。
+
+### 2026-12-25 19:33 缩短搜索页扫码按钮名称
+
+- `app/src/main/res/values/strings.xml` 将搜索入口从「手机扫码输入」改成「扫码输入」，让按钮更短；保留小号绿色「菜单键」提示、提示开关、扫码和搜源行为。
+- 同步 [手机扫码搜索说明](docs/28-继续观看与手机扫码搜索.md)。电视端五键操作栏和字母数字键盘仅绘制独立 UI 预览，未实现。
+- Android API 16 和 28 的扫码与菜单键提示共 4 项定向测试通过。未重新打包或发布。
+
+### 2026-12-25 19:44 电视双栏搜索与候选直搜
+
+- `fragment_search_tv.xml`、`TvSearchKeyboard` 和 `TvSearchField` 实现用户选定的图 1：左侧五键和字母数字键盘，右侧纵向联想及结果。光标编辑按字符处理；触屏设备保留原系统输入法。
+- `SearchFragment` 与 `MainActivity` 处理遥控器跨栏和焦点，电视搜索页隐藏顶部重复的「搜索」，联想标题缩短为「片名联想」。候选确认后直接复用现有多源搜索，不重新触发联想。
+- 同步 README 与[接入说明](docs/43-爱奇艺片名联想.md)，不修改版本号或 OTA。
+- 20 项定向回归通过，包括 API 16/28 电视布局、36 键顺序、遥控器确认、光标编辑与候选直搜。Release 构建和 Lint 通过（0 错误、72 警告）。测试包 v0.0.12/code12/minSdk16，沿用原证书且 v1 签名有效；SHA-256 `EB5259C1CB7CE1E4D9D87274EE946BA26B62FA80A491AD373D58B2FF2C9AFE21`。未在实体电视验收，未提交、推送或发布。
+
+### 2026-12-25 20:36 横屏触屏设备启用双栏搜索
+
+- ADB 核对已装测试 APK 与本机文件哈希一致；`emulator-5554` 实为 `1066dp` 宽、横屏、有触控的普通平板配置，旧判断因此仍用单栏。
+- `SearchFragment` 将布局条件扩展为电视、无触屏或可用宽度至少 800dp 的横屏设备；`MainActivity` 沿用同一判定隐藏重复的搜索入口。`TvSearchField` 只在电视和无触屏设备阻止系统输入法，宽屏触屏设备仍可点输入框输入中文。
+- 新增 API 16/28 的宽屏触屏、窄屏触屏及电视输入法边界回归；同步 README 与[接入说明](docs/43-爱奇艺片名联想.md)。
+
+### 2026-12-25 20:43 自定义电视订阅每 6 小时更新
+
+- `LiveRepository`、`IptvClient`、`SettingsRepository` 与 `TvBoxApp` 为自定义电视订阅保留本地上次成功列表和更新时刻，校验响应大小和可用频道后才持久化；源切换不读取别的订阅缓存，默认源与平台直播沿用原逻辑。
+- `LiveTvActivity` 前台按到期时间检查，回到页面时补查，离开后取消；失败保留上次频道，手动刷新可跳过缓存。自动更新按频道与实际线路地址匹配，不重建正在播放的播放器；必要时等用户换台再应用新列表。
+- 参见 [电视直播规则](docs/08-直播与平台直播规则.md)；新增模拟时钟、HTTP 与播放器回归。
+- 两项合并后 50 项定向测试通过。Release 构建和 Lint 通过（0 错误、72 警告）；测试 APK 为原签名 v0.0.12/code12/minSdk16，SHA-256 `5A0A7D9750803E097DF346E1DAD45E9A43FF3085A69A6EBE608C90E3F0FF963E`。未在已连设备上安装；没有提交、发布或修改 OTA。
+
+### 2026-12-25 22:07 准备 v0.0.13 发布
+
+- `app/build.gradle` 将版本名和版本码同步提升到 `0.0.13` / `13`，保留包名和 minSdk 16。`README.md`、`CHANGELOG.md` 和 [v0.0.13 发布记录](docs/44-v0.0.13发布记录.md) 汇总默认影视源开关、双栏搜索、片名联想与电视订阅更新。
+- 168 项定向回归通过；Release 构建及 Lint 通过（0 错误、72 警告）。新旧 APK 证书一致，新包通过 API 16 所需的 v1 签名验证。从公开 v0.0.12 比对确认版本码由 12 增至 13；本轮未在实体电视或投影上安装验收。
+
+### 2026-12-25 22:13 发布 v0.0.13 与同步 OTA
+
+- GitHub 和 Gitee 已公开 v0.0.13，五项附件齐全，源码标签树一致。Gitee 五项附件及 GitHub 原始 APK、最新版清单和加速 APK 均匿名下载验证；发布脚本 19 项回归通过。
+- 根 `update.json` 同步到 code13，与发行附件保持一致，保留 GitHub 加速主地址与 Gitee 备用地址。签名、校验值与公开链接见 [v0.0.13 发布记录](docs/44-v0.0.13发布记录.md)。
+
+### 2026-12-25 22:28 OTA 下载完成弹窗与安装失败回退
+
+- `UpdateDownload.java` 记录已校验 APK 尚未提示的状态，`MainActivity.java` 在前台有焦点时提示一次「安装更新 / 保存 / 取消」。后台完成在回到应用主界面后提示；关闭后保留设置页手动入口，不自动安装。
+- `SettingsFragment.java` 和 `UpdateRepository.java` 处理 22:17 ADB 日志中观察到的安装器启动失败：隐式请求未被接收时仅向匹配的系统安装器重试；仍失败时保留 APK 并直接提供保存选项。原安装权限、已校验文件及旧系统分支不变。
+- `StartupUpdateFlowTest.java`、`UpdateRepositoryTest.java` 补充弹窗去重、后台返回、校验失败、系统安装器匹配及保存回退。Android API 16、19 和 28 共 53 项 OTA 定向回归通过。
+- Release 构建及 Lint 通过（0 错误、72 警告）。本地测试 APK 仍为 v0.0.13/code13、minSdk16，原发行证书及 v1 签名通过校验，SHA-256 `452b62efb00c78b4f9f26849a9f42dff26caecd7be98ae829310ba531a0594ee`。
+- 详见 [OTA 安装器与保存安装包回退](docs/23-OTA安装器与保存安装包回退.md)。本轮不修改已发布 OTA、不覆盖 ADB 上的应用。
+
+### 2026-12-26 14:08 电视端搜索、分类设置与按剧片头片尾
+
+- `MainActivity.java`、`SearchFragment.java`、`TvSearchKeyboard.java` 与搜索布局合并片名搜索和 AI 推荐入口，保留数字 2 / 3，按参考图调整电视输入区、文字联想和结果卡片。
+- `SettingsFragment.java`、`SettingsTvWorkspace.java` 与设置布局新增电视分类栏和遥控器跨栏焦点，保留 AI 与影视接口扫码；添加有可用首页源时仅通知搜索刷新来源，管理自定义源时可显式设为首页源。
+- `SettingsRepository.java`、`PlayerActivity.java`、`PlayerOptionsDialog.java` 与 `OutroSkipPolicy.java` 增加片尾跳过，支持片名与年份共享单剧设置、现有片头迁移及恢复全局；避免短片的片头片尾重叠时整段被跳过。
+- `DetailActivity.java` 与详情、历史布局统一操作按钮，不重复改写已有详情连续滚动。手机模式、手机专属入口和影院主题不在本次范围。
+- 198 项定向测试通过，包含 API 16/28 的设置分类、搜索键盘、数字键直达、片尾阈值、跨源共享、旧片头迁移、详情选集和 OTA 跳转等；既有播放器测试改用菜单名称定位线路，避免依赖行号。
+- Release 构建与 Lint 通过（0 错误、76 警告）。原发行证书及 API 16 所需的 v1 签名已校验，测试 APK 保持 v0.0.13/code13、minSdk16，SHA-256 `d9f171dca465a2f4d1519ba854bceaf2f9ba29840e8575245de3f6da7b3efc22`。未在实体电视或投影上验收，本轮未提交、推送、发布或修改线上 OTA。
+- 详细交互及验证边界见 [电视设置与搜索工作区](docs/45-电视设置与搜索工作区.md)。
+
+### 2026-12-26 17:24 平台直播改为设备直连
+
+- 参考主工程的端侧直连说明，新增 `DeviceLiveHttp.java`、`DeviceLiveDirectory.java`、`DeviceLiveJson.java`、`DeviceLiveResolver.java` 和 `DeviceLivePublicPlayer.java`。设备读取五站公开目录及候选，不再读取旧平台服务地址，不生成签名或导出 Cookie。
+- `PlatformLiveRepository.java` 和 `PlatformLiveActivity.java` 接入有界目录缓存、按需取流、请求取消及候选耗尽后一次重取。沿用原播放器、遥控器、房间搜索和收藏；未改电视 IPTV。
+- 从 `app/build.gradle`、设置与界面移除旧直播服务地址入口和客户端；用公开数据样例替代旧 `/v1/live` 服务测试。详细规则见 [平台直播本机直连](docs/46-平台直播本机直连.md)。
+- 51 项定向回归通过；五站公开目录从本机访问返回 HTTP 200，API 16 隔离模拟器均能展示真实房间列表。真实流的首帧、声音、持续播放、较新 WebView 的虎牙/斗鱼辅助分支与实体电视待验证。
+- 最终原签名 Release 在同一隔离模拟器覆盖安装、冷启动和打开直连目录成功。Release Lint 0 错误、76 警告；测试包 `v0.0.13/code13`，最低 API 16，SHA-256 `f0da647aecb8b694938cf0d869a662069d787443596a2b9e8b1aa43f9d5f713a`。未提交、推送、发布或改线上 OTA。
+
+### 2026-12-26 17:46 默认电视清单改用 Flexus
+
+- `app/build.gradle` 与 `network_security_config.xml` 配置 Flexus 主清单及原 Azure 备用地址。首次 Release Lint 发现新增域名缺少 `includeSubdomains` 属性，已显式设为 `false`，只声明该主机。
+- `LiveRepository.java`、`IptvClient.java` 在默认清单请求失败或没有可解析频道时依次回退；每个地址最多 12 秒，清单不合并。自定义订阅的请求、缓存和 6 小时刷新规则不变。
+- `SettingsRepository.java`、`LiveTvActivity.java` 将旧默认地址归入同一默认订阅，继续沿用该订阅的频道线路记忆；保留其他自定义地址。没有修改平台直播、首页影视源或线上 OTA。
+- `LiveRepositoryTest.java` 覆盖主清单成功、失败或为空回退、两个地址都失败、手动刷新重新优先主地址、自定义订阅隔离和旧默认配置迁移。API 16/28 共 37 项定向回归通过。本机完整请求 Flexus、Azure 清单均返回 HTTP 200，分别为 288999、288996 字节；未逐台验证频道实播。
+- Release 构建及 Lint 通过（0 错误、76 警告）。测试 APK 为 `v0.0.13/code13`、最低 API 16，原发行证书及 v1 签名已校验，SHA-256 `5e39074740e9c698420c0268b93da8e95446bbe2c26a74779c5f0bf6b935e30e`。
+- `README.md` 与 [电视直播与平台直播规则](docs/08-直播与平台直播规则.md) 同步默认清单与回退规则。本轮不提交、不推送、不发布。
+
+### 2026-12-26 18:06 准备 v0.0.14 发布
+
+- `app/build.gradle` 将版本号和版本码分别提升为 `0.0.14` 和 `14`，保留 Android 4.1（API 16）和原发行签名配置。
+- `README.md`、`CHANGELOG.md` 与 [当前版本基线](docs/13-当前版本基线与验收清单.md) 同步发布简介及电视端变化。手机竖屏改版不在本轮范围。
+- 新版定向回归 285 项通过，发布脚本 19 项通过。未重跑全量测试；不将模拟测试视为各房间实播或设备 OTA 安装验收。
+- Release 构建与 Lint 通过（0 错误、76 警告）。与公开 v0.0.13 APK 对比确认签名证书一致，v1 签名有效。已生成五项材料；v0.0.14 APK 共 3,204,014 字节，SHA-256 `008b491275920bdfe37e2c437258f91d1ca61d03edc5ab5f9a87ab14c7458b99`。发布材料的 OTA 下载主地址使用 `gh-proxy.org`，备用为 Gitee。
+
+### 2026-12-26 18:17 发布 v0.0.14 与同步 OTA
+
+- GitHub、Gitee 的 v0.0.14 发行版已公开，两端源码标签指向相同内容树，保留各自历史和 v0.0.13 发行版。
+- 两端五项附件逐一匿名完整下载并通过 SHA-256 核验；GitHub 直链、加速下载和 Gitee 备用地址均指向同一已签名 APK。
+- 同步根目录 `update.json` 与公开发行附件，通告版本码 14；保留不强制安装。详见 [发布记录](docs/47-v0.0.14发布记录.md)。
+
+### 2026-12-27 10:49 修复 OTA 安装器兼容问题
+
+- ADB 对照确认 API 28 设备的系统安装器不会匹配 `application/vnd.android-package-archive`，但对正确类型 `application/vnd.android.package-archive` 匹配安装和打开两种请求。`AppConstants.java` 与 `UpdateRepository.java` 统一 APK MIME 用于安装和保存；增加定向 `ACTION_VIEW` 兜底及 FileProvider 的 `ClipData` 读取授权，保留旧系统分支。
+- `SettingsFragment.java` 使用统一启动流程，保留安装授权检查、拒绝提示和保存已校验安装包。`UpdateRepositoryTest.java` 增加只支持 `ACTION_VIEW` 的安装器、第三方及系统文件管理器排除、权限拒绝时不重试的回归。
+- API 16、19、28 的 OTA 定向回归共 58 项通过；Release 构建及 Lint 通过（0 错误、76 警告）。本地测试 APK 为 v0.0.14/code14，沿用公开发行证书，签名按 API 16 校验通过，SHA-256 `318abae9e9f0d96a424813544fadad0718adf1f3581902f8e6b75f490c4e81f2`。ADB 仅验证安装请求匹配，未覆盖安装或修改设备权限。
+- 详见 [OTA 安装器与保存安装包回退](docs/23-OTA安装器与保存安装包回退.md)。本次仅修复兼容版，不修改字号、主项目、公开发行及 OTA 清单。
+
+### 2026-12-27 11:45 设置字号改为实际 sp 与加减按钮
+
+- 用户要求设置中的字体大小可见且可自行增减，随后明确不要显示百分比、改为实际字号并允许连续加减。`SettingsRepository.java` 改用 `font_size_sp`，默认 `16sp`、步进 `1sp`、范围 `8–40sp`，并兼容旧版「大 / 超大」及本次未提交测试版的百分比偏好。
+- `SettingsRow.java`、`SettingsFragment.java`、`SettingsTvWorkspace.java` 将字号行改为 `− / 16sp / +` 双按钮，点击后写入并重建 Activity 全局生效；`FontScale.java` 读取实际字号缩放。保留分类设置下左右/上下遥控器导航，边界时焦点转到仍可用的按钮或分类栏。
+- 移除旧 `font_label / font_large / font_xlarge / font_normal` 未使用资源，新增实际字号与按钮描述资源。旧三档缩放 `1.00 / 1.18 / 1.36` 保持兼容。
+- 167 项 API 16、19、28 定向回归通过；Release 构建与 Lint 通过（0 错误、75 警告）。APK 仍为 `v0.0.14/code14`、minSdk 16，原发行证书及 v1/v2 签名有效，SHA-256 `2c955068b6d4dae3950f6f0b9e3379b2c146df84b4e234a9b1f6edac423b32a8`。
+- `emulator-5554` 实际界面确认默认显示 `16sp`、`−`、`+`，点击 `+` 变为 `17sp`、点击 `−` 恢复 `16sp`；期间设备发生并发页面切换，未把连续点击当作独立设备验收，测试后已恢复 `16sp`。详见 [设置字号加减调整](docs/48-设置字号加减调整.md)。未提交、推送或发布。
+
+### 2026-12-27 12:08 各页面跟随全局字号
+
+- 按要求使用 DeepSeek V4.1 Flash 子代理先排查页面字号链路；发现 `PlayerActivity` 直接继承 `AppCompatActivity`，绕过 `BaseActivity` 的 `FontScale.wrap`，而电视、平台直播、搜索、历史和详情页的 XML 文字均为 `sp` 并已能随配置缩放。
+- `PlayerActivity.java` 改为继承 `BaseActivity`，复用 `isActivityDestroyed()`；播放页标题、时钟、提示、错误文案、倍速/选集控制以及 `PlayerOptionsDialog` 全部纳入统一字号。
+- 大字号可操作性调整：`fragment_search_tv.xml` 首排按钮改为最小高度加自适应高度；`activity_live_tv.xml` 提示允许三行；`layout_live_header.xml` 右侧源按钮弹性宽度并省略；`activity_platform_live.xml` 底部操作栏加入横向滚动。
+- 新增 `FontScalePagesTest`：在 API 16、19、28 下检查全部页面 Activity 继承 `BaseActivity`、目标布局 `TextView` 在 `16sp`/`32sp` 间按 2 倍缩放，并验证大字号自适应控件结构。与字号及播放/直播/搜索/历史/OTA 相关定向回归共 321 项通过。
+- Release 构建与 Lint 通过（0 错误、75 警告）。APK 保持 `v0.0.14/code14`、minSdk 16、原发行证书及 v1/v2 签名有效，SHA-256 `43a32891c0c85012b349f732ecd54dcf9692570a254eb19edc82911eb289d98b`。本轮未逐页在模拟器/实体电视手动验收；详见 [各页面全局字号跟随](docs/49-各页面全局字号跟随.md)。未提交、推送或发布。
+
+### 2026-12-29 09:17 准备 v0.0.15
+
+- `app/build.gradle` 将版本号和版本码同步提升至 `0.0.15` / `15`。`README.md`、`CHANGELOG.md` 与 [发布记录](docs/50-v0.0.15发布记录.md) 汇总字号和 OTA 安装器修复，说明旧版安装器报错时用新版 APK 覆盖安装。
+- 321 项定向回归和 19 项发布脚本测试通过；未复跑全量或在实体电视上完成 OTA 安装。
+
+### 2026-12-29 09:23 v0.0.15 发行与 OTA 同步
+
+- Release 构建与 Lint 通过（0 错误、75 警告）。与公开 v0.0.14 APK 比对原发行证书一致，API 16 所需 v1 签名有效。新版 APK SHA-256 `804f1614f2f7f27521496f7470dbea0387a21495ba3c3016efb05c98c274d6fc`。
+- GitHub、Gitee 双端标签保留各自历史但发布树一致。五项附件已上传并核对；确认 GitHub 原始与加速 APK、Gitee 备用 APK 下载一致后，再同步根 `update.json`，版本码为 15、不强制安装。详见 [发布记录](docs/50-v0.0.15发布记录.md)。

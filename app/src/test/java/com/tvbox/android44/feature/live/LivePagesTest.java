@@ -21,6 +21,9 @@ import com.tvbox.android44.R;
 import com.tvbox.android44.app.TvBoxApp;
 import com.tvbox.android44.common.PageFocusState;
 import com.tvbox.android44.data.local.PlatformLiveFavorites;
+import com.tvbox.android44.data.remote.DeviceLiveDirectory;
+import com.tvbox.android44.data.remote.DeviceLiveResolver;
+import com.tvbox.android44.data.repository.PlatformLiveRepository;
 import com.tvbox.android44.domain.model.LiveChannel;
 import com.tvbox.android44.feature.platformlive.PlatformLiveActivity;
 
@@ -57,6 +60,12 @@ import static org.junit.Assert.*;
 public class LivePagesTest {
     private MockWebServer server;
     private ActivityController<? extends Activity> controller;
+
+    private void directPlatform(DeviceLiveDirectory.Fetch fetch) {
+        TvBoxApp app = TvBoxApp.get();
+        org.robolectric.util.ReflectionHelpers.setField(app, "platformLive", new PlatformLiveRepository(
+                app.executors().network(), new DeviceLiveDirectory(fetch), new DeviceLiveResolver(fetch, null)));
+    }
 
     @Before public void setUp() throws Exception {
         server = new MockWebServer();
@@ -272,6 +281,40 @@ public class LivePagesTest {
         assertLine(activity, "one");
     }
 
+    @Test public void automaticRefreshKeepsPlayerWhileRemappingLineAddress() throws Exception {
+        serveTelevision("one", "two", "three");
+        TestLiveTvActivity activity = openTelevision();
+        sendKey(activity, KeyEvent.KEYCODE_DPAD_DOWN);
+        assertLine(activity, "two");
+        ControlledLivePlayer oldPlayer = activity.current;
+        applyAutomaticList(activity, televisionPlaylist("two", "one", "three"));
+        assertSame(oldPlayer, activity.current);
+        assertLine(activity, "two");
+        sendKey(activity, KeyEvent.KEYCODE_DPAD_DOWN);
+        assertLine(activity, "one");
+    }
+
+    @Test public void automaticRefreshDoesNotInterruptAStreamRemovedFromTheNewList() throws Exception {
+        serveTelevision("one", "two");
+        TestLiveTvActivity activity = openTelevision();
+        ControlledLivePlayer oldPlayer = activity.current;
+        applyAutomaticList(activity, televisionPlaylist("new-one", "new-two"));
+        assertSame(oldPlayer, activity.current);
+        assertLine(activity, "one");
+        sendKey(activity, KeyEvent.KEYCODE_DPAD_RIGHT);
+        assertLine(activity, "other-one");
+        sendKey(activity, KeyEvent.KEYCODE_DPAD_LEFT);
+        assertLine(activity, "new-one");
+    }
+
+    private static void applyAutomaticList(TestLiveTvActivity activity, String playlist) {
+        org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "setChannels",
+                org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, TvBoxApp.get().settings().iptvUrl()),
+                org.robolectric.util.ReflectionHelpers.ClassParameter.from(java.util.List.class,
+                        com.tvbox.android44.domain.parser.IptvTextParser.parse(playlist)),
+                org.robolectric.util.ReflectionHelpers.ClassParameter.from(boolean.class, true));
+    }
+
     private AtomicReference<String> serveTelevision(String... lines) {
         AtomicReference<String> playlist = new AtomicReference<>(televisionPlaylist(lines));
         server.setDispatcher(new Dispatcher() {
@@ -430,29 +473,15 @@ public class LivePagesTest {
     }
 
     @Test public void platformFiltersStayVisibleAndPlayerReturnsToTheSameRoom() throws Exception {
-        server.setDispatcher(new Dispatcher() {
-            @Override public MockResponse dispatch(RecordedRequest request) {
-                String path = request.getRequestUrl().encodedPath();
-                if (path.endsWith("/sites")) {
-                    return json("{\"sites\":[{\"id\":\"sample\",\"name\":\"Site\"},{\"id\":\"other\",\"name\":\"Other\"}]}");
-                }
-                if (path.endsWith("/categories")) {
-                    if (request.getRequestUrl().queryParameter("parentId") == null) {
-                        return json("{\"parentCategories\":[{\"id\":\"parent\",\"name\":\"Parent\"}]}");
-                    }
-                    return json("{\"categories\":[{\"id\":\"sub\",\"name\":\"Child\",\"parentId\":\"parent\"}]}");
-                }
-                if (path.endsWith("/rooms")) {
-                    String room = "other".equals(request.getRequestUrl().queryParameter("site"))
-                            ? "Another room" : "Live room";
-                    return json("{\"rooms\":[{\"roomId\":\"42\",\"title\":\"" + room
-                            + "\",\"living\":true},{\"roomId\":\"43\",\"title\":\"Second room\","
-                            + "\"living\":true}],\"hasMore\":false}");
-                }
-                return new MockResponse().setResponseCode(503);
-            }
+        directPlatform((url, referer, scope) -> {
+            if (url.contains("/api/cate/list")) return "{\"data\":{\"cate1Info\":[{\"cate1Id\":7,\"cate1Name\":\"Parent\"}],"
+                    + "\"cate2Info\":[{\"cate1Id\":7,\"cate2Id\":9,\"cate2Name\":\"Child\"}]}}";
+            if (url.contains("weblist") || url.contains("mixList")) return "{\"data\":{\"rl\":["
+                    + "{\"rid\":42,\"rn\":\"Live room\",\"type\":1},{\"rid\":43,\"rn\":\"Second room\",\"type\":1}]}}";
+            if (url.contains("getLiveListByPage")) return "{\"data\":{\"datas\":["
+                    + "{\"profileRoom\":42,\"roomName\":\"Another room\"},{\"profileRoom\":43,\"roomName\":\"Second room\"}]}}";
+            throw new java.io.IOException("fixture offline");
         });
-        TvBoxApp.get().settings().setPlatformLiveUrl(server.url("/").toString());
         ActivityController<PlatformLiveActivity> platform = Robolectric.buildActivity(PlatformLiveActivity.class)
                 .create().start().resume().visible();
         controller = platform;
@@ -467,8 +496,9 @@ public class LivePagesTest {
         assertTrue(sites.isShown() && groups.isShown() && categories.isShown());
         assertTrue(item(sites, 0).isSelected());
         assertFalse(item(categories, 0).isFocusableInTouchMode());
-        assertEquals("Parent", ((TextView) item(groups, 0)).getText().toString());
-        assertEquals("Child", ((TextView) item(categories, 0)).getText().toString());
+        assertEquals("推荐", ((TextView) item(groups, 0)).getText().toString());
+        assertEquals("推荐直播", ((TextView) item(categories, 0)).getText().toString());
+        assertFalse(activity.findViewById(R.id.live_browse_source).isFocusable());
         View room = item(list, 0);
         assertEquals("Live room", ((TextView) room.findViewById(R.id.room_title)).getText().toString());
         assertTrue(room.requestFocus());
@@ -493,22 +523,11 @@ public class LivePagesTest {
     }
 
     @Test public void platformSearchFindsAnAnchorOnTheNextPageAndSavesTheRoom() throws Exception {
-        server.setDispatcher(new Dispatcher() {
-            @Override public MockResponse dispatch(RecordedRequest request) {
-                String path = request.getRequestUrl().encodedPath();
-                if (path.endsWith("/sites")) return json("{\"sites\":[{\"id\":\"sample\",\"name\":\"Site\"}]}");
-                if (path.endsWith("/categories")) {
-                    return json("{\"categories\":[{\"id\":\"game\",\"name\":\"Game\"}]}");
-                }
-                if (path.endsWith("/rooms") && "2".equals(request.getRequestUrl().queryParameter("page"))) {
-                    return json("{\"rooms\":[{\"roomId\":\"2\",\"title\":\"Adventure\",\"anchorName\":\"Alice\"}],"
-                            + "\"hasMore\":false}");
-                }
-                return json("{\"rooms\":[{\"roomId\":\"1\",\"title\":\"First\",\"anchorName\":\"Bob\"}],"
-                        + "\"hasMore\":true}");
-            }
+        directPlatform((url, referer, scope) -> {
+            if (url.endsWith("/api/cate/list")) return "{\"data\":{\"cate1Info\":[]}}";
+            if (url.endsWith("/6/2")) return "{\"data\":{\"pgcnt\":2,\"rl\":[{\"rid\":2,\"rn\":\"Adventure\",\"nn\":\"Alice\"}]}}";
+            return "{\"data\":{\"pgcnt\":2,\"rl\":[{\"rid\":1,\"rn\":\"First\",\"nn\":\"Bob\"}]}}";
         });
-        TvBoxApp.get().settings().setPlatformLiveUrl(server.url("/").toString());
         ActivityController<PlatformLiveActivity> platform = Robolectric.buildActivity(PlatformLiveActivity.class)
                 .create().start().resume().visible();
         controller = platform;
@@ -521,7 +540,7 @@ public class LivePagesTest {
         android.widget.EditText query = (android.widget.EditText) dialog.getCurrentFocus();
         query.setText("aLiCe");
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
-        long expectedRoom = PageFocusState.stableId("sample|2");
+        long expectedRoom = PageFocusState.stableId("douyu|2");
         await(() -> list.isShown() && list.getAdapter().getItemCount() == 1
                 && list.getAdapter().getItemId(0) == expectedRoom);
         layout(activity);

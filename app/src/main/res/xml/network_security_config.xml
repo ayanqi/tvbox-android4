@@ -2,6 +2,7 @@
 <network-security-config>
     <base-config cleartextTrafficPermitted="true" />
     <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">120.46.147.127</domain>
         <domain includeSubdomains="true">20.205.10.127</domain>
     </domain-config>
 </network-security-config>

@@ -134,7 +134,7 @@ public class DetailActivity extends BaseActivity {
         TextView back = header.findViewById(R.id.detail_back);
         TvUi.leadingIcon(back, R.drawable.tv_ic_back);
         back.setOnClickListener(view -> finish());
-        playBtn.setCompoundDrawables(TvUi.icon(this, R.drawable.tv_ic_play, R.color.chip_selected_text, 18), null, null, null);
+        playBtn.setCompoundDrawables(TvUi.icon(this, R.drawable.tv_ic_play, R.color.text_primary, 18), null, null, null);
 
         linesView.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
         lineAdapter = new ChipAdapter(new ChipAdapter.OnChipClick() {

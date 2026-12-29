@@ -12,6 +12,7 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentTransaction;
@@ -35,10 +36,12 @@ import com.tvbox.android44.feature.platformlive.PlatformLiveActivity;
 import com.tvbox.android44.feature.recommend.RecommendFragment;
 import com.tvbox.android44.feature.search.SearchFragment;
 import com.tvbox.android44.feature.settings.SettingsFragment;
+import com.tvbox.android44.feature.settings.UpdateDownload;
 import com.tvbox.android44.feature.settings.UpdateDownloadService;
 import com.tvbox.android44.feature.settings.HomeSourcePicker;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -66,6 +69,8 @@ public class MainActivity extends BaseActivity {
     private UpdateRepository.CheckHandle startupCheck;
     private long startupToken;
     private androidx.appcompat.app.AlertDialog startupPrompt;
+    private AlertDialog downloadedUpdatePrompt;
+    private final Runnable updateReadyListener = this::maybeShowDownloadedUpdate;
     private AppUpdate deferredStartupUpdate;
     private HomeSourcePicker onboardingPicker;
     private boolean catalogCheckedForOnboarding;
@@ -86,13 +91,18 @@ public class MainActivity extends BaseActivity {
 
         bindNav(R.id.nav_history, Tab.HISTORY);
         bindNav(R.id.nav_search, Tab.SEARCH);
-        bindNav(R.id.nav_recommend, Tab.RECOMMEND);
+        bindNav(R.id.search_tab_title, Tab.SEARCH);
+        bindNav(R.id.search_tab_ai, Tab.RECOMMEND);
         bindNav(R.id.nav_live_tv, Tab.LIVE_TV);
         bindNav(R.id.nav_platform_live, Tab.PLATFORM_LIVE);
         bindNav(R.id.nav_settings, Tab.SETTINGS);
         refreshShortcutHints();
         TextView logo = findViewById(R.id.nav_logo);
         logo.setCompoundDrawables(TvUi.icon(this, R.drawable.tv_ic_play, R.color.chip_selected_text, 24), null, null, null);
+        TextView searchBack = findViewById(R.id.search_workspace_back);
+        TvUi.leadingIcon(searchBack, R.drawable.tv_ic_back);
+        searchBack.setOnClickListener(view -> selectTab(Tab.HOME, true));
+        TvUi.leadingIcon(findViewById(R.id.search_workspace_title), R.drawable.tv_ic_play);
         getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener(
                 new android.view.ViewTreeObserver.OnGlobalFocusChangeListener() {
                     public void onGlobalFocusChanged(View oldFocus, View newFocus) {
@@ -135,7 +145,8 @@ public class MainActivity extends BaseActivity {
     @Override protected void onStart() {
         super.onStart();
         final TvBoxApp app = TvBoxApp.get();
-        if (BuildConfig.SOURCE_CATALOG_SYNC) {
+        app.updateDownload().addListener(updateReadyListener);
+        if (BuildConfig.SOURCE_CATALOG_SYNC && app.settings().useDefaultApis()) {
             if (app.settings().isHomeSourcePromptHandled()) app.sourceCatalog().checkForUpdates();
             else app.sourceCatalog().checkForUpdates(() -> {
                 if (isFinishing() || isActivityDestroyed()) return;
@@ -165,8 +176,44 @@ public class MainActivity extends BaseActivity {
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
+        maybeShowDownloadedUpdate();
         showStartupUpdateIfReady();
         maybeOfferHomeSourcePicker();
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) maybeShowDownloadedUpdate();
+    }
+
+    private void maybeShowDownloadedUpdate() {
+        if (!foreground || !hasWindowFocus() || startupPrompt != null || onboardingPicker != null
+                || isFinishing() || isActivityDestroyed()) return;
+        if (TvBoxApp.get().updateDownload().hasPendingInstallPrompt()) showDownloadedUpdateOptions();
+    }
+
+    public void showDownloadedUpdateOptions() {
+        if (!foreground || downloadedUpdatePrompt != null || isFinishing() || isActivityDestroyed()) return;
+        UpdateDownload download = TvBoxApp.get().updateDownload();
+        if (download.apk() == null) return;
+        AlertDialog prompt = new AlertDialog.Builder(this, R.style.TvDialog)
+                .setTitle(R.string.ota_ready_to_install)
+                .setPositiveButton(R.string.install_update, (dialog, which) -> openDownloadedUpdateAction(true))
+                .setNeutralButton(R.string.save_apk, (dialog, which) -> openDownloadedUpdateAction(false))
+                .setNegativeButton(R.string.cancel, null)
+                .create();
+        downloadedUpdatePrompt = prompt;
+        prompt.setOnDismissListener(dialog -> downloadedUpdatePrompt = null);
+        prompt.show();
+        download.markInstallPromptShown();
+        prompt.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus();
+    }
+
+    private void openDownloadedUpdateAction(boolean install) {
+        selectTab(Tab.SETTINGS, false, R.id.settings_update_action);
+        getSupportFragmentManager().executePendingTransactions();
+        Fragment page = fragments.get(Tab.SETTINGS);
+        if (page instanceof SettingsFragment) ((SettingsFragment) page).useDownloadedUpdate(install);
     }
 
     @Override protected void onPause() {
@@ -183,7 +230,7 @@ public class MainActivity extends BaseActivity {
         if (TvBoxApp.get().updateDownload().isActive() || TvBoxApp.get().updateDownload().apk() != null) return;
         startupPrompt = TvDialogs.confirm(this, getString(R.string.update_available_title),
                 getString(R.string.startup_update_message, update.versionName), () -> {
-                    selectTab(Tab.SETTINGS, false);
+                    selectTab(Tab.SETTINGS, false, R.id.settings_update_action);
                     getSupportFragmentManager().executePendingTransactions();
                     Fragment page = fragments.get(Tab.SETTINGS);
                     if (page instanceof SettingsFragment) ((SettingsFragment) page).offerStartupUpdate(update);
@@ -197,8 +244,11 @@ public class MainActivity extends BaseActivity {
     private void maybeOfferHomeSourcePicker() {
         if (!foreground || !catalogCheckedForOnboarding || current != Tab.HOME
                 || isFinishing() || isActivityDestroyed() || onboardingPicker != null || startupPrompt != null
+                || downloadedUpdatePrompt != null || TvBoxApp.get().updateDownload().hasPendingInstallPrompt()
                 || TvBoxApp.get().settings().isHomeSourcePromptHandled()) return;
-        onboardingPicker = new HomeSourcePicker(this, TvBoxApp.get().settings().allApis(),
+        List<ApiLine> sources = TvBoxApp.get().settings().allApis();
+        if (sources.isEmpty()) return;
+        onboardingPicker = new HomeSourcePicker(this, sources,
                 TvBoxApp.get().settings().currentApi(), true, selected -> {
             onboardingPicker = null;
             TvBoxApp.get().settings().markHomeSourcePromptHandled();
@@ -218,15 +268,26 @@ public class MainActivity extends BaseActivity {
         for (ApiLine source : TvBoxApp.get().settings().allApis()) {
             if (source.id.equals(selected.id) && source.addresses().equals(selected.addresses())) {
                 TvBoxApp.get().settings().setCurrentApi(selected.id);
-                Fragment home = fragments.get(Tab.HOME);
-                if (home instanceof HomeFragment) ((HomeFragment) home).onPreferredSourceSelected();
+                onVodSourcesChanged();
                 return;
             }
         }
         Toast.makeText(this, R.string.source_picker_changed, Toast.LENGTH_SHORT).show();
     }
 
+    public void onVodSourcesChanged() {
+        Fragment home = fragments.get(Tab.HOME);
+        if (home instanceof HomeFragment) ((HomeFragment) home).onPreferredSourceSelected();
+        onVodSourceAdded();
+    }
+
+    public void onVodSourceAdded() {
+        Fragment search = fragments.get(Tab.SEARCH);
+        if (search instanceof SearchFragment) ((SearchFragment) search).onVodSourcesChanged();
+    }
+
     @Override protected void onStop() {
+        TvBoxApp.get().updateDownload().removeListener(updateReadyListener);
         searchMenuDown = false;
         if (startupCheck != null) startupCheck.cancel();
         startupCheck = null;
@@ -235,6 +296,11 @@ public class MainActivity extends BaseActivity {
         if (startupPrompt != null) startupPrompt.dismiss();
         startupPrompt = null;
         super.onStop();
+    }
+
+    @Override protected void onDestroy() {
+        if (downloadedUpdatePrompt != null) downloadedUpdatePrompt.dismiss();
+        super.onDestroy();
     }
 
     private void bindNav(int viewId, final Tab tab) {
@@ -274,7 +340,8 @@ public class MainActivity extends BaseActivity {
         if (tab != Tab.HOME) closeOnboardingPicker();
         current = tab;
         if (tab != Tab.HOME) restoreMainNavigation();
-        if (tab == Tab.HOME && fromUser && BuildConfig.SOURCE_CATALOG_SYNC) {
+        if (tab == Tab.HOME && fromUser && BuildConfig.SOURCE_CATALOG_SYNC
+                && TvBoxApp.get().settings().useDefaultApis()) {
             TvBoxApp.get().sourceCatalog().checkForUpdates();
         }
         updateNavHighlight(tab);
@@ -303,6 +370,9 @@ public class MainActivity extends BaseActivity {
             public void run() {
                 if (current != selected || shown.getView() == null) return;
                 Bundle bookmark = focusStates.get(selected);
+                if (shown instanceof SettingsFragment && focusId != View.NO_ID) {
+                    ((SettingsFragment) shown).revealRow(focusId);
+                }
                 View target = focusId == View.NO_ID ? null : shown.getView().findViewById(focusId);
                 if (target != null) {
                     target.requestFocus();
@@ -310,7 +380,7 @@ public class MainActivity extends BaseActivity {
                     ((PageFocusState.Owner) shown).restorePageFocus(bookmark);
                 } else if (!PageFocusState.restore(shown.getView(), bookmark) && fromUser) {
                     View first = selected == Tab.SEARCH ? shown.getView().findViewById(R.id.search_input)
-                            : selected == Tab.SETTINGS ? shown.getView().findViewById(R.id.settings_api)
+                            : selected == Tab.SETTINGS ? shown.getView().findViewById(((SettingsFragment) shown).entryFocusId())
                             : FocusUtils.firstFocusable(shown.getView());
                     if (first != null) first.requestFocus();
                 }
@@ -339,7 +409,7 @@ public class MainActivity extends BaseActivity {
     }
 
     private void decorateNav(int id, int label, int icon, String shortcut) {
-        TextView button = navigation.findViewById(id);
+        TextView button = findViewById(id);
         if (TvBoxApp.get().settings().showShortcutHints()) {
             TvUi.shortcut(button, getText(label), shortcut);
         } else {
@@ -351,10 +421,13 @@ public class MainActivity extends BaseActivity {
     public void refreshShortcutHints() {
         decorateNav(R.id.nav_history, R.string.nav_history, R.drawable.tv_ic_history, "1");
         decorateNav(R.id.nav_search, R.string.nav_search, R.drawable.tv_ic_search, "2");
-        decorateNav(R.id.nav_recommend, R.string.nav_recommend, R.drawable.tv_ic_recommend, "3");
+        decorateNav(R.id.search_tab_title, R.string.search_title_tab, R.drawable.tv_ic_search, "2");
+        decorateNav(R.id.search_tab_ai, R.string.ai_recommend, R.drawable.tv_ic_recommend, "3");
         decorateNav(R.id.nav_live_tv, R.string.nav_live_tv, R.drawable.tv_ic_tv, "4");
         decorateNav(R.id.nav_platform_live, R.string.nav_platform_live, R.drawable.tv_ic_play, "5");
         decorateNav(R.id.nav_settings, R.string.nav_settings, R.drawable.tv_ic_settings, "6");
+        Fragment searchPage = fragments.get(Tab.SEARCH);
+        if (searchPage instanceof SearchFragment) ((SearchFragment) searchPage).refreshShortcutHints();
     }
 
     public void attachHomeNavigation(ViewGroup host) {
@@ -380,10 +453,14 @@ public class MainActivity extends BaseActivity {
     }
 
     private void updateNavHighlight(Tab tab) {
-        int[] ids = {R.id.nav_history, R.id.nav_search, R.id.nav_recommend,
-                R.id.nav_settings};
+        boolean search = tab == Tab.SEARCH || tab == Tab.RECOMMEND;
+        navigation.setVisibility(search ? View.GONE : View.VISIBLE);
+        navigation.findViewById(R.id.nav_search).setVisibility(
+                search && SearchFragment.usesTvKeyboard(this) ? View.GONE : View.VISIBLE);
+        findViewById(R.id.search_workspace_header).setVisibility(search ? View.VISIBLE : View.GONE);
+        int[] ids = {R.id.nav_history, R.id.nav_search, R.id.search_tab_title, R.id.search_tab_ai, R.id.nav_settings};
         for (int id : ids) {
-            TextView tv = navigation.findViewById(id);
+            TextView tv = findViewById(id);
             boolean selected = tv.getTag() == tab;
             tv.setSelected(selected);
             tv.setTextColor(selected ? getResources().getColor(R.color.accent)
@@ -432,7 +509,9 @@ public class MainActivity extends BaseActivity {
         if (shortcut != null) {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 handledShortcuts.delete(keyCode);
-                if (focused == null || !focused.onCheckIsTextEditor()) {
+                boolean remoteSearchShortcut = (shortcut == Tab.SEARCH || shortcut == Tab.RECOMMEND)
+                        && SearchFragment.isRemoteOnlyDevice(getResources().getConfiguration());
+                if (focused == null || !focused.onCheckIsTextEditor() || remoteSearchShortcut) {
                     handledShortcuts.put(keyCode, true);
                     selectTab(shortcut, true);
                     return true;
@@ -443,7 +522,24 @@ public class MainActivity extends BaseActivity {
             }
         }
         Fragment shown = fragments.get(current);
+        if (event.getAction() == KeyEvent.ACTION_DOWN && focused != null
+                && (current == Tab.SEARCH || current == Tab.RECOMMEND)) {
+            int id = focused.getId();
+            if (id == R.id.search_workspace_back && keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                return findViewById(current == Tab.SEARCH ? R.id.search_tab_title : R.id.search_tab_ai).requestFocus();
+            }
+            if ((id == R.id.search_tab_title || id == R.id.search_tab_ai) && keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                View page = shown == null ? null : shown.getView();
+                if (page != null) {
+                    View target = current == Tab.SEARCH ? page.findViewById(R.id.search_input) : FocusUtils.firstFocusable(page);
+                    if (target != null) return target.requestFocus();
+                }
+            }
+        }
         if (shown instanceof HomeFragment && ((HomeFragment) shown).handleDirectionKey(event, focused)) {
+            return true;
+        }
+        if (shown instanceof SearchFragment && ((SearchFragment) shown).handleDirectionKey(event, focused)) {
             return true;
         }
         if (shown instanceof SettingsFragment && ((SettingsFragment) shown).handleDirectionKey(event, focused)) {
